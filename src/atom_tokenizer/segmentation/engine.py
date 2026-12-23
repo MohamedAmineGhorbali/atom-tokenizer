@@ -6,6 +6,7 @@ import math
 import random
 
 from atom_tokenizer.config import SegmentationConfig
+from atom_tokenizer.segmentation.native import NATIVE_AVAILABLE, NativeTrie
 from atom_tokenizer.segmentation.trie import ByteTrie
 from atom_tokenizer.vocabulary import Vocabulary
 
@@ -33,19 +34,24 @@ class SegmentationEngine:
            sampling (FFBS) over the exact DP lattice.
     """
 
-    def __init__(self, vocabulary: Vocabulary, config: SegmentationConfig | None = None) -> None:
+    def __init__(self, vocabulary: Vocabulary, config: SegmentationConfig | None = None, *, use_native: bool = True) -> None:
         self.vocabulary = vocabulary
         self.config = config or SegmentationConfig()
         self.trie = ByteTrie()
+        self._native_trie: NativeTrie | None = NativeTrie(max(2048, vocabulary.vocab_size * 2)) if (use_native and NATIVE_AVAILABLE) else None
         self._build_trie()
 
     def _build_trie(self) -> None:
         for tid, piece, cost in self.vocabulary.iter_pieces():
             self.trie.insert(piece, tid, cost)
+            if self._native_trie is not None:
+                self._native_trie.insert(piece, tid, cost)
 
     def rebuild(self) -> None:
         """Rebuild the prefix trie after vocabulary updates."""
         self.trie = ByteTrie()
+        if self._native_trie is not None:
+            self._native_trie = NativeTrie(max(2048, self.vocabulary.vocab_size * 2))
         self._build_trie()
 
     def segment_bytes(
@@ -70,6 +76,12 @@ class SegmentationEngine:
 
     def _segment_min_cost(self, data: bytes) -> list[int]:
         """Backward DP minimizing sum of piece costs with deterministic tie-breaking."""
+        if self._native_trie is not None:
+            return self._native_trie.segment(
+                data,
+                longest_first=(self.config.tie_breaking == "longest_first"),
+            )
+
         n = len(data)
         dp = [_INF] * (n + 1)
         dp[n] = 0.0

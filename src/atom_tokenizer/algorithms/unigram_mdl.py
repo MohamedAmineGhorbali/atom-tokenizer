@@ -7,6 +7,7 @@ from collections import Counter
 
 from atom_tokenizer.algorithms.base import BaseTrainerAlgorithm
 from atom_tokenizer.config import TrainerConfig
+from atom_tokenizer.segmentation.native import NATIVE_AVAILABLE, NativeTrie
 from atom_tokenizer.segmentation.trie import ByteTrie
 from atom_tokenizer.vocabulary import Vocabulary
 
@@ -155,7 +156,7 @@ class UnigramMDLAlgorithm(BaseTrainerAlgorithm):
 
         smoothing = 1e-3
 
-        def build_temp_vocab_and_trie(pieces: list[bytes]) -> tuple[Vocabulary, ByteTrie]:
+        def build_temp_vocab_and_trie(pieces: list[bytes]) -> tuple[Vocabulary, ByteTrie, NativeTrie | None]:
             vocab = Vocabulary(
                 special_tokens=special_tokens,
                 fallback_cost=config.segmentation.fallback_cost,
@@ -165,15 +166,22 @@ class UnigramMDLAlgorithm(BaseTrainerAlgorithm):
             for p in pieces:
                 vocab.add_piece(p, piece_costs.get(p, 8.0))
             trie = ByteTrie()
+            ntrie = NativeTrie(max(2048, vocab.vocab_size * 2)) if NATIVE_AVAILABLE else None
             for tid, piece, cost in vocab.iter_pieces():
                 trie.insert(piece, tid, cost)
-            return vocab, trie
+                if ntrie is not None:
+                    ntrie.insert(piece, tid, cost)
+            return vocab, trie, ntrie
 
         # Top-down EM + MDL pruning loop
         while len(active_pieces) > target_learned:
-            vocab, trie = build_temp_vocab_and_trie(active_pieces)
+            vocab, trie, ntrie = build_temp_vocab_and_trie(active_pieces)
             for _ in range(2):
-                counts = _viterbi_segment_counts(weighted_chunks, trie, vocab.vocab_size)
+                counts = (
+                    ntrie.viterbi_counts(weighted_chunks, vocab.vocab_size)
+                    if ntrie is not None
+                    else _viterbi_segment_counts(weighted_chunks, trie, vocab.vocab_size)
+                )
                 total = sum(counts[vocab.byte_offset :]) + smoothing * (vocab.vocab_size - vocab.byte_offset)
                 for b in range(256):
                     tid = vocab.byte_offset + b
@@ -183,7 +191,10 @@ class UnigramMDLAlgorithm(BaseTrainerAlgorithm):
                     else:
                         byte_costs[b] = config.segmentation.fallback_cost
                     vocab.update_cost(tid, byte_costs[b])
-                    trie.insert(bytes([b]), tid, byte_costs[b])
+                    pb = bytes([b])
+                    trie.insert(pb, tid, byte_costs[b])
+                    if ntrie is not None:
+                        ntrie.insert(pb, tid, byte_costs[b])
 
                 for p in active_pieces:
                     tid = vocab.get_piece_id(p)
@@ -193,6 +204,8 @@ class UnigramMDLAlgorithm(BaseTrainerAlgorithm):
                     piece_costs[p] = new_cost
                     vocab.update_cost(tid, new_cost)
                     trie.insert(p, tid, new_cost)
+                    if ntrie is not None:
+                        ntrie.insert(p, tid, new_cost)
 
             # Compute MDL-penalized likelihood loss for each active multi-byte piece
             scored: list[tuple[float, bytes]] = []
@@ -216,10 +229,14 @@ class UnigramMDLAlgorithm(BaseTrainerAlgorithm):
 
         # Final EM calibration on surviving vocabulary
         active_pieces.sort()
-        vocab, trie = build_temp_vocab_and_trie(active_pieces)
+        vocab, trie, ntrie = build_temp_vocab_and_trie(active_pieces)
         final_counts: list[float] = [0.0] * vocab.vocab_size
         for _ in range(max(1, config.num_iterations)):
-            final_counts = _viterbi_segment_counts(weighted_chunks, trie, vocab.vocab_size)
+            final_counts = (
+                ntrie.viterbi_counts(weighted_chunks, vocab.vocab_size)
+                if ntrie is not None
+                else _viterbi_segment_counts(weighted_chunks, trie, vocab.vocab_size)
+            )
             total = sum(final_counts[vocab.byte_offset :]) + smoothing * (vocab.vocab_size - vocab.byte_offset)
             for tid, piece, _ in vocab.iter_pieces():
                 c = final_counts[tid]
@@ -229,6 +246,8 @@ class UnigramMDLAlgorithm(BaseTrainerAlgorithm):
                     cost = -math.log((c + smoothing) / total)
                 vocab.update_cost(tid, cost)
                 trie.insert(piece, tid, cost)
+                if ntrie is not None:
+                    ntrie.insert(piece, tid, cost)
 
         # If min_piece objective is requested, assign uniform piece costs
         if config.segmentation.objective == "min_piece":

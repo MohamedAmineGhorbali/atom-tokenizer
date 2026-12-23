@@ -75,3 +75,29 @@ def test_byte_fallback_and_ffbs_sampling() -> None:
     assert len(samples) >= 2
     for s in samples:
         assert vocab.decode_ids(s) == "hello"
+
+
+def test_native_and_python_dp_equivalence() -> None:
+    vocab = Vocabulary(special_tokens=["<pad>"], fallback_cost=10.0)
+    vocab.add_piece(b"ab", 1.0)
+    vocab.add_piece(b"bc", 1.0)
+    vocab.add_piece(b"cd", 1.0)
+    vocab.add_piece(b"a", 1.0)
+    vocab.add_piece(b"c", 1.0)
+    vocab.add_piece(b"d", 1.0)
+    vocab.add_piece(b"\x00\x01", 0.5)
+
+    payloads = [
+        b"abcd",
+        b"abc",
+        b"a\x00\x01bcd",
+        "🚀 café 日本語".encode("utf-8"),
+        b"abcd" * 600,  # > 2048 bytes (heap fallback path in C)
+    ]
+    for tie in ("longest_first", "shortest_first"):
+        cfg = SegmentationConfig(objective="min_piece", tie_breaking=tie)  # type: ignore[arg-type]
+        py_eng = SegmentationEngine(vocab, cfg, use_native=False)
+        nat_eng = SegmentationEngine(vocab, cfg, use_native=True)
+        for p in payloads:
+            assert nat_eng.segment_bytes(p) == py_eng.segment_bytes(p)
+

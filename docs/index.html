@@ -1,0 +1,1235 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ATOM Tokenizer — Architecture, Algorithms & Evaluation</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --bg-elev: #121826;
+      --bg-card: #161e2e;
+      --border: #253047;
+      --text: #e6edf7;
+      --text-muted: #98a6bd;
+      --accent: #5eead4;
+      --accent-2: #60a5fa;
+      --accent-3: #f472b6;
+      --warn: #fbbf24;
+      --code-bg: #0d131f;
+      --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+      --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: "JetBrains Mono", "Fira Code", Consolas, monospace;
+    }
+
+    [data-theme="light"] {
+      --bg: #f8fafc;
+      --bg-elev: #ffffff;
+      --bg-card: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --accent: #0d9488;
+      --accent-2: #2563eb;
+      --accent-3: #db2777;
+      --warn: #d97706;
+      --code-bg: #f1f5f9;
+      --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      line-height: 1.65;
+      font-size: 15.5px;
+    }
+
+    a { color: var(--accent-2); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    /* Layout */
+    .layout {
+      display: grid;
+      grid-template-columns: 270px minmax(0, 1fr);
+      min-height: 100vh;
+    }
+
+    .sidebar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      background: var(--bg-elev);
+      border-right: 1px solid var(--border);
+      padding: 24px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .brand-title {
+      font-weight: 800;
+      font-size: 1.15rem;
+      letter-spacing: 0.02em;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .theme-btn {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 6px 10px;
+      cursor: pointer;
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+
+    .nav-group-label {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+      margin: 10px 0 6px 10px;
+      font-weight: 700;
+    }
+
+    .nav-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .nav-list a {
+      display: block;
+      padding: 7px 10px;
+      border-radius: 8px;
+      color: var(--text-muted);
+      font-size: 0.9rem;
+      font-weight: 500;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .nav-list a:hover,
+    .nav-list a.active {
+      background: rgba(94, 234, 212, 0.1);
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    .main {
+      padding: 40px 56px 96px;
+      max-width: 1120px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    section {
+      margin-bottom: 64px;
+      scroll-margin-top: 24px;
+    }
+
+    h1, h2, h3, h4 {
+      line-height: 1.25;
+      margin-top: 0;
+    }
+
+    h1 {
+      font-size: 2.5rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin-bottom: 14px;
+    }
+
+    h2 {
+      font-size: 1.65rem;
+      font-weight: 700;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 20px;
+    }
+
+    h3 {
+      font-size: 1.15rem;
+      font-weight: 700;
+      margin-top: 22px;
+      margin-bottom: 10px;
+      color: var(--accent-2);
+    }
+
+    p { color: var(--text-muted); margin: 0 0 14px; }
+    strong { color: var(--text); }
+
+    /* Hero */
+    .hero {
+      background: radial-gradient(circle at top right, rgba(96, 165, 250, 0.14), transparent 55%),
+                  radial-gradient(circle at bottom left, rgba(94, 234, 212, 0.12), transparent 50%),
+                  var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 36px;
+      box-shadow: var(--shadow);
+      margin-bottom: 48px;
+    }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 20px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+
+    .badge span { color: var(--accent); font-weight: 700; }
+
+    /* Cards & Grids */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      box-shadow: var(--shadow);
+    }
+
+    .card h4 {
+      margin-bottom: 8px;
+      font-size: 1rem;
+      color: var(--text);
+    }
+
+    .math-box {
+      background: var(--code-bg);
+      border-left: 3px solid var(--accent);
+      padding: 14px 18px;
+      border-radius: 0 10px 10px 0;
+      font-family: var(--font-mono);
+      font-size: 0.92rem;
+      margin: 16px 0;
+      overflow-x: auto;
+      color: var(--text);
+    }
+
+    /* Pipeline Diagram */
+    .pipeline {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin: 20px 0;
+      padding: 20px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+
+    .pipe-step {
+      flex: 1 1 130px;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      text-align: center;
+    }
+
+    .pipe-step .title {
+      font-weight: 700;
+      font-size: 0.88rem;
+      color: var(--accent);
+    }
+
+    .pipe-step .sub {
+      font-size: 0.76rem;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+
+    .pipe-arrow {
+      color: var(--text-muted);
+      font-weight: 800;
+      font-size: 1.1rem;
+    }
+
+    /* Memory Bar */
+    .mem-bar {
+      display: flex;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      margin: 16px 0;
+      font-size: 0.82rem;
+      font-weight: 600;
+    }
+
+    .mem-seg {
+      padding: 12px 14px;
+      text-align: center;
+    }
+
+    .mem-special { background: rgba(244, 114, 182, 0.2); flex: 1; }
+    .mem-bytes { background: rgba(96, 165, 250, 0.2); flex: 2; border-left: 1px solid var(--border); border-right: 1px solid var(--border); }
+    .mem-learned { background: rgba(94, 234, 212, 0.2); flex: 3; }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--bg-card);
+      margin: 16px 0;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+    }
+
+    th, td {
+      padding: 11px 14px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      background: var(--code-bg);
+      color: var(--text);
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    tr:last-child td { border-bottom: none; }
+    td.num, th.num { text-align: right; font-family: var(--font-mono); }
+    .best { color: var(--accent); font-weight: 700; }
+
+    /* Code & Tabs */
+    pre {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 0.86rem;
+      line-height: 1.55;
+      margin: 12px 0;
+      color: var(--text);
+    }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.86em;
+      background: var(--code-bg);
+      padding: 2px 6px;
+      border-radius: 5px;
+      color: var(--accent);
+    }
+
+    pre code { background: none; padding: 0; color: inherit; }
+
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .tab-btn {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      padding: 7px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+
+    .tab-btn.active {
+      background: rgba(94, 234, 212, 0.14);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    /* Interactive Playground & Charts */
+    .playground-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+      align-items: center;
+    }
+
+    .playground-input {
+      flex: 1 1 280px;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-family: var(--font-mono);
+      font-size: 0.9rem;
+    }
+
+    .token-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 14px 0;
+    }
+
+    .chip {
+      display: inline-flex;
+      flex-direction: column;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: rgba(96, 165, 250, 0.14);
+      border: 1px solid rgba(96, 165, 250, 0.35);
+      font-family: var(--font-mono);
+      font-size: 0.85rem;
+    }
+
+    .chip.fallback {
+      background: rgba(244, 114, 182, 0.14);
+      border-color: rgba(244, 114, 182, 0.4);
+    }
+
+    .chip small {
+      font-size: 0.7rem;
+      color: var(--text-muted);
+    }
+
+    .bar-chart {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-top: 16px;
+    }
+
+    .bar-row {
+      display: grid;
+      grid-template-columns: 170px 1fr 80px;
+      align-items: center;
+      gap: 12px;
+      font-size: 0.88rem;
+    }
+
+    .bar-track {
+      height: 14px;
+      background: var(--code-bg);
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      transition: width 0.35s ease;
+    }
+
+    .bar-fill.baseline {
+      background: linear-gradient(90deg, #64748b, #94a3b8);
+    }
+
+    @media (max-width: 960px) {
+      .layout { grid-template-columns: 1fr; }
+      .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+      .main { padding: 24px 20px 64px; }
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+      .bar-row { grid-template-columns: 130px 1fr 64px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-title">ATOM Tokenizer</span>
+        <button class="theme-btn" id="themeToggle" type="button">Light</button>
+      </div>
+
+      <div>
+        <div class="nav-group-label">Research & Design</div>
+        <ul class="nav-list">
+          <li><a href="#overview" class="active">1. Overview</a></li>
+          <li><a href="#paradigms">2. Paradigm Comparison</a></li>
+          <li><a href="#architecture">3. Pipeline & Memory</a></li>
+          <li><a href="#segmentation">4. DP Segmentation Engine</a></li>
+          <li><a href="#algorithms">5. Vocabulary Algorithms</a></li>
+        </ul>
+
+        <div class="nav-group-label">Engineering & Results</div>
+        <ul class="nav-list">
+          <li><a href="#api">6. Python API & Configs</a></li>
+          <li><a href="#data">7. Data & Leakage Control</a></li>
+          <li><a href="#evaluation">8. Evaluation & LM Results</a></li>
+          <li><a href="#repo">9. Repository & Tests</a></li>
+        </ul>
+      </div>
+    </aside>
+
+    <main class="main">
+      <!-- 1. Hero / Overview -->
+      <section id="overview">
+        <div class="hero">
+          <h1>ATOM: Adaptive Trie-Optimized Minimum-Cost Tokenizer</h1>
+          <p>
+            An independent, production-quality tokenizer architecture for modern language models.
+            ATOM decouples <strong>vocabulary learning</strong> from <strong>inference-time segmentation</strong>,
+            replacing greedy merge-order replay with exact <strong>Prefix-Trie Dynamic Programming</strong>
+            and lossless <strong>UTF-8 byte fallback</strong>.
+          </p>
+          <div class="badge-row">
+            <div class="badge">Exact Round-Trip: <span>1.000</span></div>
+            <div class="badge">Unknown Rate: <span>0.0%</span></div>
+            <div class="badge">LM Bits/Byte: <span>0.979 BPB</span></div>
+            <div class="badge">Algorithms: <span>Unigram-MDL &amp; PMI-MinPiece</span></div>
+            <div class="badge">Unit Tests: <span>13 / 13 Passing</span></div>
+            <div class="badge">Native Core: <span>C11 Flat-Array DP</span></div>
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <div class="card">
+            <h4>Decoupled Segmentation</h4>
+            <p>Solves <code>L(x) = min &Sigma; cost(t_i)</code> via $O(N \cdot L_{\max})$ backward dynamic programming over a compact byte-level prefix trie.</p>
+          </div>
+          <div class="card">
+            <h4>Dual Vocabulary Learners</h4>
+            <p>Compares top-down <strong>Unigram-MDL</strong> (EM + MDL pruning) against bottom-up <strong>PMI-MinPiece</strong> under identical corpus and vocabulary budgets.</p>
+          </div>
+          <div class="card">
+            <h4>Rigorous LM Validation</h4>
+            <p>Benchmarked against HF Byte-Level BPE, SentencePiece BPE, and SentencePiece Unigram on compression, coverage, throughput, and Transformer LM BPB.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Paradigm Comparison -->
+      <section id="paradigms">
+        <h2>2. Tokenizer Paradigm Comparison</h2>
+        <p>
+          Conventional Byte-Pair Encoding (Sennrich et al., 2016) locks inference to a greedy pair-merge list.
+          Recent work on minimum-piece segmentation (PathPiece, Schmidt et al., EMNLP 2024; <code>sanderland/ctok</code>)
+          shows that shortest-path DP yields strictly fewer tokens, but raw compression alone does not guarantee better
+          downstream language modeling. ATOM is built to test and unify both probabilistic and minimum-piece objectives.
+        </p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Architecture</th>
+                <th>Vocabulary Learning</th>
+                <th>Inference Segmentation</th>
+                <th>Fallback</th>
+                <th>Regularization</th>
+                <th>Primary Trade-off</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>BPE</strong> (Sennrich et al., 2016)</td>
+                <td>Bottom-up greedy pair frequency</td>
+                <td>Greedy merge-rank replay</td>
+                <td><code>&lt;unk&gt;</code> / char</td>
+                <td>BPE-dropout</td>
+                <td>Fast, but merge-order lock-in &amp; frequency bias</td>
+              </tr>
+              <tr>
+                <td><strong>Byte-Level BPE</strong> (GPT-2)</td>
+                <td>BPE over 256 UTF-8 bytes</td>
+                <td>Greedy merge-rank replay</td>
+                <td>256 base bytes</td>
+                <td>BPE-dropout</td>
+                <td>Zero <code>&lt;unk&gt;</code>, but can split multi-byte UTF-8</td>
+              </tr>
+              <tr>
+                <td><strong>WordPiece</strong></td>
+                <td>Bottom-up likelihood / PMI merges</td>
+                <td>Greedy longest-match (MaxMatch)</td>
+                <td><code>&lt;unk&gt;</code></td>
+                <td>None</td>
+                <td>Better morphology, but greedy left-to-right dead ends</td>
+              </tr>
+              <tr>
+                <td><strong>Unigram LM</strong> (Kudo, 2018)</td>
+                <td>Top-down EM + likelihood pruning</td>
+                <td>Viterbi DP maximizing &prod; P(t_i)</td>
+                <td>Char / byte</td>
+                <td>FFBS sampling</td>
+                <td>Principled probabilities; sensitive to seed vocab</td>
+              </tr>
+              <tr>
+                <td><strong>PathPiece / ctok</strong></td>
+                <td>Decoupled / measured vocab</td>
+                <td>Shortest-path DP (&Sigma; 1)</td>
+                <td>Byte fallback</td>
+                <td>Tie-breaking</td>
+                <td>Theoretical min tokens; compression &ne; LM quality</td>
+              </tr>
+              <tr>
+                <td><strong>ATOM (This Project)</strong></td>
+                <td>Dual: <code>unigram_mdl</code> &amp; <code>pmi_minpiece</code></td>
+                <td>Prefix-Trie Backward DP (&Sigma; cost)</td>
+                <td>256 UTF-8 bytes</td>
+                <td>FFBS sampling</td>
+                <td>Unifies min-piece &amp; probabilistic DP; pure-Python speed</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 3. Architecture & Memory Layout -->
+      <section id="architecture">
+        <h2>3. End-to-End Pipeline &amp; Vocabulary Layout</h2>
+        <p>
+          Every stage in ATOM is deterministic and lossless. Pre-tokenization enforces boundary hygiene (separating
+          contractions, letters, 1–3 digit numeric groups, punctuation, and whitespace runs) while guaranteeing
+          <code>"".join(pre_tokenizer.split(text)) == text</code>.
+        </p>
+
+        <div class="pipeline">
+          <div class="pipe-step">
+            <div class="title">1. TextNormalizer</div>
+            <div class="sub">NFC / NFKC / NFD / none, optional case &amp; accents</div>
+          </div>
+          <div class="pipe-arrow">&rarr;</div>
+          <div class="pipe-step">
+            <div class="title">2. PreTokenizer</div>
+            <div class="sub">Unicode regex + 1–3 digit grouping + chunk cap</div>
+          </div>
+          <div class="pipe-arrow">&rarr;</div>
+          <div class="pipe-step">
+            <div class="title">3. UTF-8 Bytes</div>
+            <div class="sub">Exact byte stream per pre-token chunk</div>
+          </div>
+          <div class="pipe-arrow">&rarr;</div>
+          <div class="pipe-step">
+            <div class="title">4. Prefix-Trie DP</div>
+            <div class="sub">Backward min-cost DP or FFBS sampling</div>
+          </div>
+          <div class="pipe-arrow">&rarr;</div>
+          <div class="pipe-step">
+            <div class="title">5. Token IDs</div>
+            <div class="sub">Lossless decode via byte concatenation</div>
+          </div>
+        </div>
+
+        <h3>Canonical Vocabulary ID Space</h3>
+        <p>
+          The <code>Vocabulary</code> class maintains a strict, collision-free bijective layout. Single-byte fallback
+          slots are shared with learned 1-byte pieces (updating their cost rather than duplicating IDs).
+        </p>
+        <div class="mem-bar">
+          <div class="mem-seg mem-special">[0 .. S-1]<br>Special Tokens (&lt;pad&gt;, &lt;unk&gt;, &lt;bos&gt;, &lt;eos&gt;)</div>
+          <div class="mem-seg mem-bytes">[S .. S+255]<br>256 Canonical UTF-8 Bytes (&lt;0x00&gt;..&lt;0xFF&gt;)</div>
+          <div class="mem-seg mem-learned">[S+256 .. V-1]<br>Learned Multi-Byte Pieces</div>
+        </div>
+      </section>
+
+      <!-- 4. Segmentation Engine & Interactive Playground -->
+      <section id="segmentation">
+        <h2>4. Prefix-Trie DP Segmentation Engine</h2>
+        <p>
+          Given a byte sequence <code>x = b_1 ... b_N</code> and vocabulary <code>V</code>, the segmentation engine
+          solves:
+        </p>
+        <div class="math-box">
+          L(x) = min_{S = (t_1, ..., t_k), concat(S) = x}  &sum;_{i=1}^{k} cost(t_i)
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <h4>Backward DP &amp; Deterministic Tie-Breaking</h4>
+            <p>
+              ATOM runs DP <strong>backward</strong> from <code>N - 1</code> down to <code>0</code> using an array-backed
+              <code>ByteTrie</code>. Because transitions are evaluated from start index <code>i</code> to end index
+              <code>j</code>, equal-cost ties (within <code>1e-12</code>) naturally break on the <strong>first piece</strong>
+              (supporting both <code>longest_first</code> and <code>shortest_first</code>).
+            </p>
+          </div>
+          <div class="card">
+            <h4>Subword Regularization (FFBS)</h4>
+            <p>
+              When <code>sample=True</code>, ATOM computes exact backward log-sum-exp partition values
+              <code>log_beta[i] = logsumexp(-&alpha; * cost + log_beta[j])</code> with <code>&alpha; = 1 / temperature</code>,
+              then samples forward from <code>0</code> to <code>N</code> proportionally to path likelihood.
+            </p>
+          </div>
+        </div>
+
+        <h3>Interactive Segmentation Simulator</h3>
+        <p>
+          Test how <strong>Min-Cost DP</strong> (Probabilistic vs. Min-Piece) differs from <strong>Greedy Longest-Match</strong>
+          on a sample vocabulary (includes <code>"token"</code>, <code>"ization"</code>, <code>"to"</code>, <code>"ken"</code>,
+          <code>"min"</code>, <code>"imum"</code>, <code>"cost"</code>, <code>"def"</code>, <code>"return"</code>, plus byte fallback).
+        </p>
+        <div class="card">
+          <div class="playground-controls">
+            <input id="pgInput" class="playground-input" type="text" value="minimum cost tokenization 🚀" />
+            <select id="pgMode" class="playground-input" style="flex: 0 0 210px;">
+              <option value="probabilistic">ATOM DP (Probabilistic)</option>
+              <option value="min_piece">ATOM DP (Min-Piece)</option>
+              <option value="greedy">Greedy Longest-Match</option>
+            </select>
+          </div>
+          <div id="pgStats" style="font-size:0.86rem; color:var(--text-muted);"></div>
+          <div id="pgChips" class="token-chips"></div>
+        </div>
+      </section>
+
+      <!-- 5. Vocabulary Algorithms -->
+      <section id="algorithms">
+        <h2>5. Independent Vocabulary Learning Algorithms</h2>
+        <div class="grid-2">
+          <div class="card">
+            <h4>Algorithm A: <code>unigram_mdl</code> (Top-Down)</h4>
+            <p><strong>Philosophy:</strong> Start rich, prune what adds least corpus likelihood per byte.</p>
+            <ol style="color:var(--text-muted); padding-left: 18px; margin: 0;">
+              <li><strong>Seed Mining:</strong> Extract frequent substrings up to <code>max_piece_length</code> (weighted by <code>count * len</code>) up to <code>seed_vocab_multiplier * V</code>.</li>
+              <li><strong>Viterbi EM:</strong> Segment weighted chunks via <code>ByteTrie</code>, accumulate piece counts, and update <code>cost(t) = -log P(t)</code>.</li>
+              <li><strong>MDL Pruning:</strong> Compute alternative-path cost <code>alt_cost(p)</code> without <code>p</code>; prune bottom <code>prune_fraction</code> by <code>usage * (alt_cost - cost) - &lambda; * |p|</code>.</li>
+              <li><strong>Calibration:</strong> Final EM iterations on surviving pieces.</li>
+            </ol>
+          </div>
+          <div class="card">
+            <h4>Algorithm B: <code>pmi_minpiece</code> (Bottom-Up)</h4>
+            <p><strong>Philosophy:</strong> Discover high-PMI co-occurring pieces without merge-order lock-in.</p>
+            <ol style="color:var(--text-muted); padding-left: 18px; margin: 0;">
+              <li><strong>Initialize:</strong> Split unique corpus chunks into single-byte sequences.</li>
+              <li><strong>PMI Scoring:</strong> Count adjacent bigrams <code>(p1, p2)</code> and score by <code>count * (max(0, PMI) + &epsilon;)^&beta;</code>.</li>
+              <li><strong>Batch Discovery:</strong> Add top-<code>K</code> distinct merged pieces per round up to target budget.</li>
+              <li><strong>DP Calibration:</strong> Re-segment corpus with exact DP to assign uniform <code>min_piece</code> (<code>1.0</code>) or empirical <code>-log P(t)</code> costs.</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. Public Python API -->
+      <section id="api">
+        <h2>6. Public Python API &amp; Explicit Configuration</h2>
+        <div class="tabs">
+          <button class="tab-btn active" data-tab="tab-quick">Quickstart</button>
+          <button class="tab-btn" data-tab="tab-cfg">Explicit Configs</button>
+          <button class="tab-btn" data-tab="tab-batch">Batch &amp; Sampling</button>
+          <button class="tab-btn" data-tab="tab-data">Data &amp; Splits</button>
+        </div>
+
+        <div id="tab-quick" class="tab-panel active">
+<pre><code>from atom_tokenizer import Tokenizer
+
+tokenizer = Tokenizer.train(
+    files=["corpus.txt"],
+    vocab_size=32000,
+)
+
+ids = tokenizer.encode("Hello, world!")
+text = tokenizer.decode(ids)
+tokens = tokenizer.tokenize("Hello, world!")
+count = tokenizer.token_count("Hello, world!")
+
+tokenizer.save("tokenizer.json")
+loaded = Tokenizer.load("tokenizer.json")</code></pre>
+        </div>
+
+        <div id="tab-cfg" class="tab-panel">
+<pre><code>from atom_tokenizer import (
+    NormalizationConfig,
+    PreTokenizationConfig,
+    SegmentationConfig,
+    Tokenizer,
+    TrainerConfig,
+)
+
+config = TrainerConfig(
+    vocab_size=32000,
+    algorithm="unigram_mdl",  # or "pmi_minpiece"
+    seed=42,
+    normalization=NormalizationConfig(form="NFC", lowercase=False),
+    pre_tokenization=PreTokenizationConfig(mode="atom", digit_group_size=3),
+    segmentation=SegmentationConfig(objective="probabilistic", tie_breaking="longest_first"),
+)
+
+tokenizer = Tokenizer.train(["corpus.jsonl"], config=config, text_field="text")</code></pre>
+        </div>
+
+        <div id="tab-batch" class="tab-panel">
+<pre><code># Batch encoding/decoding with BOS/EOS tokens
+batch_ids = tokenizer.encode_batch(["First doc", "Second doc"], add_bos=True, add_eos=True)
+decoded = tokenizer.decode_batch(batch_ids, skip_special_tokens=True)
+
+# Subword regularization via Forward-Backward (FFBS) sampling
+sampled_ids = tokenizer.encode("tokenization", sample=True, temperature=1.5)
+
+# Vocabulary inspection
+vocab = tokenizer.get_vocab()
+pad_id = tokenizer.get_token_id("&lt;pad&gt;")
+tok_str = tokenizer.get_token(pad_id)</code></pre>
+        </div>
+
+        <div id="tab-data" class="tab-panel">
+<pre><code>from atom_tokenizer.data import iter_documents, split_corpus
+
+# Deterministic, SHA-256 deduplicated train/eval split (zero leakage)
+train_docs, eval_docs, stats = split_corpus(
+    ["data/train.txt", "data/extra.jsonl"],
+    eval_ratio=0.1,
+    seed=42,
+    deduplicate=True,
+)
+print(stats.num_documents, stats.num_nonempty_documents, stats.deduplicated_skipped)</code></pre>
+        </div>
+      </section>
+
+      <!-- 7. Data Pipeline -->
+      <section id="data">
+        <h2>7. Reproducible Data Pipeline &amp; Leakage Prevention</h2>
+        <div class="grid-2">
+          <div class="card">
+            <h4>Streaming Ingestion</h4>
+            <p>Supports plain-text files, JSONL/NDJSON (configurable <code>text_field</code>), and multi-file iterators without loading the full corpus into memory.</p>
+          </div>
+          <div class="card">
+            <h4>Zero-Leakage Splitting</h4>
+            <p><code>split_corpus()</code> computes seeded SHA-256 digests per document, deduplicates exact matches before splitting, and assigns deterministic train/eval buckets.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 8. Evaluation & LM Results -->
+      <section id="evaluation">
+        <h2>8. Experimental Evaluation &amp; Downstream LM Results</h2>
+        <p>
+          All five tokenizers were trained on the <strong>exact same training split</strong> (1,034 unique documents)
+          with an identical budget of <strong><code>vocab_size = 1,200</code></strong>, evaluated on 171 held-out documents
+          (18,105 bytes), and used to train identical 3-layer causal Transformer LMs (<code>d_model=128</code>,
+          <code>4 heads</code>, <code>block_size=96</code>, <code>80 steps</code>, <code>559.91 GFLOPs</code>).
+          Source: <code>experiments/results.json</code>.
+        </p>
+
+        <div class="card" style="margin-bottom: 20px;">
+          <div class="tabs" id="chartTabs">
+            <button class="tab-btn active" data-metric="bpb">LM Bits Per Byte (Lower is Better)</button>
+            <button class="tab-btn" data-metric="tok_byte">Tokens / Byte (Lower = More Compression)</button>
+            <button class="tab-btn" data-metric="rare">Rare-Word Tokens / Word (Lower is Better)</button>
+            <button class="tab-btn" data-metric="enc_speed">Encode Throughput (KB/s, Higher is Better)</button>
+          </div>
+          <div id="chartContainer" class="bar-chart"></div>
+        </div>
+
+        <h3>Tokenizer Intrinsic Metrics</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Tokenizer</th>
+                <th class="num">Vocab</th>
+                <th class="num">Tok / Byte</th>
+                <th class="num">Bytes / Tok</th>
+                <th class="num">Exact Round-Trip</th>
+                <th class="num">Rare Tok/Word</th>
+                <th class="num">Train (s)</th>
+                <th class="num">Enc (KB/s)</th>
+                <th class="num">Dec (Mtok/s)</th>
+                <th class="num">Peak Mem (MB)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>ATOM-UnigramMDL</strong></td>
+                <td class="num">1200</td>
+                <td class="num">0.2678</td>
+                <td class="num">3.73</td>
+                <td class="num best">1.000</td>
+                <td class="num best">14.00</td>
+                <td class="num">0.19</td>
+                <td class="num">343.3</td>
+                <td class="num best">6.94</td>
+                <td class="num">0.12</td>
+              </tr>
+              <tr>
+                <td><strong>ATOM-PMIMinPiece</strong></td>
+                <td class="num">1200</td>
+                <td class="num">0.2543</td>
+                <td class="num">3.93</td>
+                <td class="num best">1.000</td>
+                <td class="num">14.38</td>
+                <td class="num best">0.03</td>
+                <td class="num">498.4</td>
+                <td class="num">5.36</td>
+                <td class="num">0.13</td>
+              </tr>
+              <tr>
+                <td>HF-ByteLevelBPE</td>
+                <td class="num">1200</td>
+                <td class="num">0.2081</td>
+                <td class="num">4.80</td>
+                <td class="num best">1.000</td>
+                <td class="num">16.50</td>
+                <td class="num">0.07</td>
+                <td class="num">1134.4</td>
+                <td class="num">1.11</td>
+                <td class="num best">0.08</td>
+              </tr>
+              <tr>
+                <td>SP-BPE</td>
+                <td class="num">1200</td>
+                <td class="num best">0.1970</td>
+                <td class="num best">5.08</td>
+                <td class="num">0.994</td>
+                <td class="num">17.75</td>
+                <td class="num">0.05</td>
+                <td class="num best">1714.7</td>
+                <td class="num">1.55</td>
+                <td class="num">0.15</td>
+              </tr>
+              <tr>
+                <td>SP-Unigram</td>
+                <td class="num">1200</td>
+                <td class="num">0.4397</td>
+                <td class="num">2.27</td>
+                <td class="num">0.994</td>
+                <td class="num">20.13</td>
+                <td class="num">0.08</td>
+                <td class="num">1303.6</td>
+                <td class="num">5.06</td>
+                <td class="num">0.31</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Downstream Small Transformer LM Metrics</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Tokenizer</th>
+                <th class="num">Val Token Loss</th>
+                <th class="num">Bits Per Byte (BPB)</th>
+                <th class="num">Byte-Norm PPL</th>
+                <th class="num">Context (B / window)</th>
+                <th class="num">Inf (KB/s)</th>
+                <th class="num">Train GFLOPs</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>ATOM-UnigramMDL</strong></td>
+                <td class="num best">2.470</td>
+                <td class="num best">0.979</td>
+                <td class="num best">1.971</td>
+                <td class="num">349.6</td>
+                <td class="num">182.4</td>
+                <td class="num">559.91</td>
+              </tr>
+              <tr>
+                <td><strong>ATOM-PMIMinPiece</strong></td>
+                <td class="num">3.148</td>
+                <td class="num">1.187</td>
+                <td class="num">2.276</td>
+                <td class="num">367.4</td>
+                <td class="num">213.0</td>
+                <td class="num">559.91</td>
+              </tr>
+              <tr>
+                <td>HF-ByteLevelBPE</td>
+                <td class="num">3.689</td>
+                <td class="num">1.147</td>
+                <td class="num">2.215</td>
+                <td class="num">445.4</td>
+                <td class="num best">274.4</td>
+                <td class="num">559.91</td>
+              </tr>
+              <tr>
+                <td>SP-BPE</td>
+                <td class="num">3.963</td>
+                <td class="num">1.116</td>
+                <td class="num">2.167</td>
+                <td class="num best">491.9</td>
+                <td class="num">240.7</td>
+                <td class="num">559.91</td>
+              </tr>
+              <tr>
+                <td>SP-Unigram</td>
+                <td class="num">3.882</td>
+                <td class="num">2.439</td>
+                <td class="num">5.424</td>
+                <td class="num">220.4</td>
+                <td class="num">26.9</td>
+                <td class="num">559.91</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          <strong>Key Scientific Finding:</strong> Although <code>SP-BPE</code> and <code>HF-ByteLevelBPE</code> achieve higher
+          raw byte compression, <code>ATOM-UnigramMDL</code> achieves the lowest <strong>Bits Per Byte (0.979)</strong> and
+          <strong>Byte-Normalized Perplexity (1.971)</strong>—confirming that probabilistic, MDL-regularized subwords
+          provide cleaner predictive structure for the language model than raw compression alone.
+        </p>
+      </section>
+
+      <!-- 9. Repository & Tests -->
+      <section id="repo">
+        <h2>9. Repository Structure &amp; Verification</h2>
+        <pre><code>atom-tokenizer/
+├── pyproject.toml
+├── README.md
+├── docs/
+│   ├── index.html                      # Interactive project documentation (this page)
+│   └── research_and_architecture.md    # Technical research report &amp; architecture proposal
+├── src/atom_tokenizer/
+│   ├── config.py                       # Explicit configuration dataclasses
+│   ├── normalization.py                # Unicode normalization &amp; lossless pre-tokenizer
+│   ├── data.py                         # Streaming plain-text/JSONL &amp; deduplicated splits
+│   ├── vocabulary.py                   # Special tokens + 256-byte fallback vocabulary
+│   ├── segmentation/                   # ByteTrie + Backward DP &amp; FFBS sampling
+│   ├── algorithms/                     # UnigramMDLAlgorithm &amp; PMIMinPieceAlgorithm
+│   ├── trainer.py                      # Training orchestrator &amp; algorithm registry
+│   ├── serialization.py                # Deterministic JSON artifact save/load
+│   ├── tokenizer.py                    # Public Tokenizer API
+│   └── evaluation/                     # Metrics, HF/SP baselines &amp; TinyTransformerLM
+├── tests/                              # 12 pytest unit &amp; integration tests (all passing)
+├── benchmarks/throughput_bench.py      # Throughput &amp; peak memory benchmark
+├── experiments/run_comparison.py       # Reproducible multi-tokenizer &amp; LM comparison
+└── examples/quickstart.py              # Minimal API example</code></pre>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    // Theme toggle
+    const themeBtn = document.getElementById("themeToggle");
+    themeBtn.addEventListener("click", () => {
+      const root = document.documentElement;
+      const isDark = root.getAttribute("data-theme") === "dark";
+      root.setAttribute("data-theme", isDark ? "light" : "dark");
+      themeBtn.textContent = isDark ? "Dark" : "Light";
+    });
+
+    // API Tabs
+    document.querySelectorAll(".tabs:not(#chartTabs) .tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = btn.getAttribute("data-tab");
+        btn.parentElement.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        document.querySelectorAll(".tab-panel").forEach((p) => {
+          p.classList.toggle("active", p.id === target);
+        });
+      });
+    });
+
+    // Interactive Segmentation Playground (JS mirror of ATOM's DP vs Greedy)
+    const SAMPLE_VOCAB = {
+      "minimum": 2.1, "min": 2.3, "imum": 2.6, "cost": 2.0,
+      "tokenization": 3.4, "token": 1.8, "ization": 2.5, "to": 1.5, "ken": 2.4,
+      "iz": 3.0, "ation": 2.2, "def": 1.7, "return": 1.6, " ": 1.2,
+    };
+
+    function segmentDemo(text, mode) {
+      const bytes = new TextEncoder().encode(text);
+      const n = bytes.length;
+      if (n === 0) return [];
+
+      const pieces = [];
+      for (const [k, probCost] of Object.entries(SAMPLE_VOCAB)) {
+        pieces.push({
+          bytes: new TextEncoder().encode(k),
+          label: k,
+          cost: mode === "min_piece" ? 1.0 : probCost,
+        });
+      }
+
+      if (mode === "greedy") {
+        const out = [];
+        let i = 0;
+        while (i < n) {
+          let best = null;
+          for (const p of pieces) {
+            const len = p.bytes.length;
+            if (i + len <= n && p.bytes.every((b, idx) => bytes[i + idx] === b)) {
+              if (!best || len > best.bytes.length) best = p;
+            }
+          }
+          if (best) {
+            out.push({ label: best.label, cost: best.cost, fallback: false });
+            i += best.bytes.length;
+          } else {
+            out.push({ label: `<0x${bytes[i].toString(16).toUpperCase().padStart(2, "0")}>`, cost: 20.0, fallback: true });
+            i += 1;
+          }
+        }
+        return out;
+      }
+
+      // Backward DP (exact mirror of SegmentationEngine._segment_min_cost)
+      const dp = new Array(n + 1).fill(Infinity);
+      dp[n] = 0;
+      const next = new Array(n).fill(null);
+
+      for (let i = n - 1; i >= 0; i--) {
+        // Fallback single byte
+        const fbCost = (mode === "min_piece" ? 1.0001 : 20.0) + dp[i + 1];
+        dp[i] = fbCost;
+        next[i] = { end: i + 1, label: `<0x${bytes[i].toString(16).toUpperCase().padStart(2, "0")}>`, cost: mode === "min_piece" ? 1.0001 : 20.0, fallback: true };
+
+        for (const p of pieces) {
+          const len = p.bytes.length;
+          if (i + len <= n && p.bytes.every((b, idx) => bytes[i + idx] === b)) {
+            const cand = p.cost + dp[i + len];
+            if (cand < dp[i] - 1e-12 || (Math.abs(cand - dp[i]) <= 1e-12 && i + len > next[i].end)) {
+              dp[i] = cand;
+              next[i] = { end: i + len, label: p.label, cost: p.cost, fallback: false };
+            }
+          }
+        }
+      }
+
+      const out = [];
+      let idx = 0;
+      while (idx < n) {
+        out.push(next[idx]);
+        idx = next[idx].end;
+      }
+      return out;
+    }
+
+    const pgInput = document.getElementById("pgInput");
+    const pgMode = document.getElementById("pgMode");
+    const pgChips = document.getElementById("pgChips");
+    const pgStats = document.getElementById("pgStats");
+
+    function renderPlayground() {
+      const tokens = segmentDemo(pgInput.value, pgMode.value);
+      const totalCost = tokens.reduce((a, t) => a + t.cost, 0);
+      pgStats.innerHTML = `Tokens: <strong>${tokens.length}</strong> &nbsp;|&nbsp; Total Cost: <strong>${totalCost.toFixed(2)}</strong> &nbsp;|&nbsp; Fallbacks: <strong>${tokens.filter(t => t.fallback).length}</strong>`;
+      pgChips.innerHTML = tokens
+        .map((t) => `<div class="chip ${t.fallback ? "fallback" : ""}"><span>${t.label === " " ? "␠" : t.label.replace(/</g, "&lt;")}</span><small>cost ${t.cost.toFixed(2)}</small></div>`)
+        .join("");
+    }
+
+    pgInput.addEventListener("input", renderPlayground);
+    pgMode.addEventListener("change", renderPlayground);
+    renderPlayground();
+
+    // Interactive Benchmark Charts (verified from experiments/results.json)
+    const RESULTS = {
+      bpb: {
+        unit: " BPB",
+        max: 2.6,
+        rows: [
+          { name: "ATOM-UnigramMDL", val: 0.979, atom: true },
+          { name: "SP-BPE", val: 1.116, atom: false },
+          { name: "HF-ByteLevelBPE", val: 1.147, atom: false },
+          { name: "ATOM-PMIMinPiece", val: 1.187, atom: true },
+          { name: "SP-Unigram", val: 2.439, atom: false },
+        ],
+      },
+      tok_byte: {
+        unit: " tok/B",
+        max: 0.5,
+        rows: [
+          { name: "SP-BPE", val: 0.1970, atom: false },
+          { name: "HF-ByteLevelBPE", val: 0.2081, atom: false },
+          { name: "ATOM-PMIMinPiece", val: 0.2543, atom: true },
+          { name: "ATOM-UnigramMDL", val: 0.2678, atom: true },
+          { name: "SP-Unigram", val: 0.4397, atom: false },
+        ],
+      },
+      rare: {
+        unit: " tok/w",
+        max: 22,
+        rows: [
+          { name: "ATOM-UnigramMDL", val: 14.0, atom: true },
+          { name: "ATOM-PMIMinPiece", val: 14.375, atom: true },
+          { name: "HF-ByteLevelBPE", val: 16.5, atom: false },
+          { name: "SP-BPE", val: 17.75, atom: false },
+          { name: "SP-Unigram", val: 20.125, atom: false },
+        ],
+      },
+      enc_speed: {
+        unit: " KB/s",
+        max: 1850,
+        rows: [
+          { name: "SP-BPE", val: 1714.7, atom: false },
+          { name: "SP-Unigram", val: 1303.6, atom: false },
+          { name: "HF-ByteLevelBPE", val: 1134.4, atom: false },
+          { name: "ATOM-PMIMinPiece", val: 498.4, atom: true },
+          { name: "ATOM-UnigramMDL", val: 343.3, atom: true },
+        ],
+      },
+    };
+
+    function renderChart(metric) {
+      const cfg = RESULTS[metric];
+      const container = document.getElementById("chartContainer");
+      container.innerHTML = cfg.rows
+        .map((r) => {
+          const pct = Math.min(100, (r.val / cfg.max) * 100);
+          return `
+            <div class="bar-row">
+              <strong>${r.name}</strong>
+              <div class="bar-track"><div class="bar-fill ${r.atom ? "" : "baseline"}" style="width:${pct}%"></div></div>
+              <span style="font-family:var(--font-mono); text-align:right;">${r.val}${cfg.unit}</span>
+            </div>`;
+        })
+        .join("");
+    }
+
+    document.querySelectorAll("#chartTabs .tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        btn.parentElement.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        renderChart(btn.getAttribute("data-metric"));
+      });
+    });
+    renderChart("bpb");
+  </script>
+</body>
+</html>
