@@ -24,6 +24,8 @@ pip install -e .
 pip install -e ".[eval,dev]"
 ```
 
+When a C compiler (`gcc`, `clang`, or MSVC `cl`) is available, `pip install` automatically compiles `native/atom_dp.c` into the native DP shared library (`atom_dp.dll` / `libatom_dp.so` / `libatom_dp.dylib`), falling back gracefully to pure Python otherwise.
+
 ## Quickstart
 
 ```python
