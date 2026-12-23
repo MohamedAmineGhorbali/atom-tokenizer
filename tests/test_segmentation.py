@@ -100,4 +100,5 @@ def test_native_and_python_dp_equivalence() -> None:
         nat_eng = SegmentationEngine(vocab, cfg, use_native=True)
         for p in payloads:
             assert nat_eng.segment_bytes(p) == py_eng.segment_bytes(p)
+        assert nat_eng.segment_chunks(payloads) == py_eng.segment_chunks(payloads)
 

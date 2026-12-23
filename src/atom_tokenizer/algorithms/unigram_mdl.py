@@ -110,9 +110,11 @@ class UnigramMDLAlgorithm(BaseTrainerAlgorithm):
         target_learned: int,
         config: TrainerConfig,
     ) -> list[bytes]:
-        """Mine frequent multi-byte substrings as the initial seed vocabulary."""
+        """Mine frequent multi-byte substrings with bounded streaming heavy-hitter pruning."""
         substr_counts: Counter[bytes] = Counter()
         max_len = config.max_piece_length
+        seed_limit = max(target_learned * config.seed_vocab_multiplier, target_learned)
+        high_water = max(seed_limit * 8, 250_000)
 
         for chunk, weight in weighted_chunks:
             n = len(chunk)
@@ -124,7 +126,14 @@ class UnigramMDLAlgorithm(BaseTrainerAlgorithm):
                 for j in range(i + 2, end_limit + 1):
                     substr_counts[chunk[i:j]] += weight
 
-        seed_limit = max(target_learned * config.seed_vocab_multiplier, target_learned)
+            if len(substr_counts) > high_water:
+                # Retain top heavy-hitters to keep memory bounded on large corpora
+                top_items = sorted(
+                    substr_counts.items(),
+                    key=lambda kv: (-kv[1] * len(kv[0]), -kv[1], kv[0]),
+                )[: seed_limit * 4]
+                substr_counts = Counter(dict(top_items))
+
         min_freq = max(1, config.min_frequency)
         candidates = [
             (cnt * len(piece), cnt, piece)

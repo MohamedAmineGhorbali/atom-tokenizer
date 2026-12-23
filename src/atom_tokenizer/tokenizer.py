@@ -105,16 +105,15 @@ class Tokenizer:
 
         if text:
             normalized = self.normalizer.normalize(text)
-            for chunk in self.pre_tokenizer.iter_split(normalized):
-                chunk_bytes = chunk.encode("utf-8")
-                ids.extend(
-                    self.engine.segment_bytes(
-                        chunk_bytes,
-                        sample=sample,
-                        temperature=temperature,
-                        rng=self._rng,
-                    )
+            chunks = [c.encode("utf-8") for c in self.pre_tokenizer.iter_split(normalized)]
+            ids.extend(
+                self.engine.segment_chunks(
+                    chunks,
+                    sample=sample,
+                    temperature=temperature,
+                    rng=self._rng,
                 )
+            )
 
         if add_eos:
             eos_id = self.eos_token_id

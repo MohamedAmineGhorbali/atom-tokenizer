@@ -74,6 +74,32 @@ class SegmentationEngine:
 
         return self._segment_min_cost(data)
 
+    def segment_chunks(
+        self,
+        chunks: list[bytes],
+        *,
+        sample: bool | None = None,
+        temperature: float | None = None,
+        rng: random.Random | None = None,
+    ) -> list[int]:
+        """Segment multiple byte chunks, batching into one C call when deterministic."""
+        if not chunks:
+            return []
+        use_sample = self.config.sample if sample is None else sample
+        if not use_sample and self._native_trie is not None:
+            longest = self.config.tie_breaking == "longest_first"
+            if len(chunks) <= 8:
+                out: list[int] = []
+                seg = self._native_trie.segment
+                for c in chunks:
+                    out.extend(seg(c, longest))
+                return out
+            return self._native_trie.segment_chunks(chunks, longest_first=longest)
+        out: list[int] = []
+        for c in chunks:
+            out.extend(self.segment_bytes(c, sample=sample, temperature=temperature, rng=rng))
+        return out
+
     def _segment_min_cost(self, data: bytes) -> list[int]:
         """Backward DP minimizing sum of piece costs with deterministic tie-breaking."""
         if self._native_trie is not None:

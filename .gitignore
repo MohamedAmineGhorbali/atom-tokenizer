@@ -36,6 +36,9 @@ experiments/results.json
 *.model
 *.vocab
 
+# Else
+else/
+
 # IDEs & OS
 .vscode/
 .idea/

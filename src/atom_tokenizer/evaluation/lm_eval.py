@@ -114,7 +114,7 @@ class TinyTransformerLM(nn.Module):
         logits = self.head(self.ln_f(x))
         loss = None
         if targets is not None:
-            loss = F.cross_entropy(logits.view(-1, logits.size(-1)), targets.view(-1))
+            loss = F.cross_entropy(logits.reshape(-1, logits.size(-1)), targets.reshape(-1))
         return logits, loss
 
 
@@ -136,6 +136,7 @@ def run_lm_benchmark(
     """Train an identical TinyTransformerLM for ``adapter`` and report normalized metrics."""
     cfg = cfg or LMConfig()
     torch.manual_seed(cfg.seed)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     train_ids, _ = _encode_stream(adapter, train_docs)
     val_ids, val_bytes = _encode_stream(adapter, val_docs)
@@ -143,17 +144,22 @@ def run_lm_benchmark(
     if len(train_ids) <= cfg.block_size + 1 or len(val_ids) <= cfg.block_size + 1:
         raise ValueError("Corpus too small for the configured LM block_size.")
 
-    model = TinyTransformerLM(adapter.vocab_size, cfg)
+    train_ids = train_ids.to(device)
+    val_ids = val_ids.to(device)
+
+    model = TinyTransformerLM(adapter.vocab_size, cfg).to(device)
     num_params = sum(p.numel() for p in model.parameters())
     optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=0.01)
 
     def get_batch(data: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        ix = torch.randint(0, len(data) - cfg.block_size - 1, (cfg.batch_size,))
+        ix = torch.randint(0, len(data) - cfg.block_size - 1, (cfg.batch_size,), device=device)
         x = torch.stack([data[i : i + cfg.block_size] for i in ix])
         y = torch.stack([data[i + 1 : i + 1 + cfg.block_size] for i in ix])
         return x, y
 
     loss_curve: list[float] = []
+    if device.type == "cuda":
+        torch.cuda.synchronize()
     t_start = time.perf_counter()
     model.train()
     for step in range(cfg.steps):
@@ -165,6 +171,8 @@ def run_lm_benchmark(
         optimizer.step()
         if (step + 1) % max(1, cfg.steps // 10) == 0 or step == cfg.steps - 1:
             loss_curve.append(float(loss.item()))
+    if device.type == "cuda":
+        torch.cuda.synchronize()
     train_time = time.perf_counter() - t_start
 
     # Deterministic validation pass over non-overlapping chunks
@@ -172,6 +180,8 @@ def run_lm_benchmark(
     total_nll = 0.0
     eval_tokens = 0
     with torch.no_grad():
+        if device.type == "cuda":
+            torch.cuda.synchronize()
         t_inf = time.perf_counter()
         for start in range(0, len(val_ids) - cfg.block_size - 1, cfg.block_size):
             xb = val_ids[start : start + cfg.block_size].unsqueeze(0)
@@ -180,6 +190,8 @@ def run_lm_benchmark(
             assert loss is not None
             total_nll += float(loss.item()) * cfg.block_size
             eval_tokens += cfg.block_size
+        if device.type == "cuda":
+            torch.cuda.synchronize()
         inf_time = max(time.perf_counter() - t_inf, 1e-9)
 
     val_token_loss = total_nll / max(eval_tokens, 1)

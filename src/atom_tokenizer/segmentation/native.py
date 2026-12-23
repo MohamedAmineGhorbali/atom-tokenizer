@@ -52,6 +52,16 @@ if _LIB_PATH is not None:
         ]
         _LIB.atom_trie_segment.restype = ctypes.c_int32
 
+        _LIB.atom_trie_segment_batch.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_char_p,
+            ctypes.POINTER(ctypes.c_int32),
+            ctypes.c_size_t,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_int32),
+        ]
+        _LIB.atom_trie_segment_batch.restype = ctypes.c_int64
+
         _LIB.atom_trie_viterbi_counts.argtypes = [
             ctypes.c_void_p,
             ctypes.c_char_p,
@@ -107,6 +117,31 @@ class NativeTrie:
         )
         if out_len < 0:
             raise MemoryError("Native segmentation allocation failed.")
+        return self._out_buf[:out_len]
+
+    def segment_chunks(self, chunks: list[bytes], longest_first: bool = True) -> list[int]:
+        """Segment a list of byte chunks in a single C call."""
+        num_chunks = len(chunks)
+        if num_chunks == 0:
+            return []
+        concat = b"".join(chunks)
+        total_bytes = len(concat)
+        if total_bytes == 0:
+            return []
+        if total_bytes > self._buf_cap:
+            self._buf_cap = max(total_bytes, self._buf_cap * 2)
+            self._out_buf = (ctypes.c_int32 * self._buf_cap)()
+        lens_arr = (ctypes.c_int32 * num_chunks)(*(len(c) for c in chunks))
+        out_len = _LIB.atom_trie_segment_batch(  # type: ignore[union-attr]
+            self._ptr,
+            concat,
+            lens_arr,
+            num_chunks,
+            1 if longest_first else 0,
+            self._out_buf,
+        )
+        if out_len < 0:
+            raise MemoryError("Native batch segmentation allocation failed.")
         return self._out_buf[:out_len]
 
     def viterbi_counts(
