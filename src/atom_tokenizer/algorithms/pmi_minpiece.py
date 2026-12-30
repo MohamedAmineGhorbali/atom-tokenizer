@@ -8,6 +8,7 @@ from collections import Counter
 from atom_tokenizer.algorithms.base import BaseTrainerAlgorithm
 from atom_tokenizer.algorithms.unigram_mdl import _viterbi_segment_counts
 from atom_tokenizer.config import TrainerConfig
+from atom_tokenizer.segmentation.native import NativeTrie, is_native_available
 from atom_tokenizer.segmentation.trie import ByteTrie
 from atom_tokenizer.vocabulary import Vocabulary
 
@@ -57,6 +58,10 @@ class PMIMinPieceAlgorithm(BaseTrainerAlgorithm):
             if total_tokens == 0 or not bigrams:
                 break
 
+            if len(bigrams) > config.max_pmi_bigrams:
+                top_bg = sorted(bigrams.items(), key=lambda kv: (-kv[1], kv[0]))[: config.max_pmi_bigrams]
+                bigrams = Counter(dict(top_bg))
+
             scored: list[tuple[float, int, bytes, tuple[bytes, bytes]]] = []
             log_total = math.log(total_tokens)
             for (p1, p2), cnt in bigrams.items():
@@ -75,6 +80,8 @@ class PMIMinPieceAlgorithm(BaseTrainerAlgorithm):
 
             scored.sort(key=lambda x: (-x[0], -x[1], x[2]))
             budget = min(config.pmi_batch_merges, target_learned - len(learned_pieces))
+            if budget <= 0:
+                break
 
             selected_pairs: dict[tuple[bytes, bytes], bytes] = {}
             for _, _, merged, pair in scored:
@@ -119,19 +126,30 @@ class PMIMinPieceAlgorithm(BaseTrainerAlgorithm):
             vocab.add_piece(p, 1.0)
 
         trie = ByteTrie()
+        ntrie = NativeTrie(max(2048, vocab.vocab_size * 2)) if is_native_available() else None
         for tid, piece, _ in vocab.iter_pieces():
             # Initial min-piece cost (slightly prefer learned over fallback)
             init_cost = 1.0 + 1e-4 if len(piece) == 1 else 1.0
             vocab.update_cost(tid, init_cost)
             trie.insert(piece, tid, init_cost)
+            if ntrie is not None:
+                ntrie.insert(piece, tid, init_cost)
 
-        counts = _viterbi_segment_counts(weighted_chunks, trie, vocab.vocab_size)
+        counts = (
+            ntrie.viterbi_counts(weighted_chunks, vocab.vocab_size)
+            if ntrie is not None
+            else _viterbi_segment_counts(weighted_chunks, trie, vocab.vocab_size)
+        )
         if config.segmentation.objective == "probabilistic":
             smoothing = 1e-3
             total = sum(counts[vocab.byte_offset :]) + smoothing * (vocab.vocab_size - vocab.byte_offset)
+            if total <= 0.0:
+                total = 1.0
             for tid, piece, _ in vocab.iter_pieces():
                 c = counts[tid]
                 if len(piece) == 1 and c <= 0.0:
+                    cost = config.segmentation.fallback_cost
+                elif c <= 0.0 and total <= smoothing * (vocab.vocab_size - vocab.byte_offset):
                     cost = config.segmentation.fallback_cost
                 else:
                     cost = -math.log((c + smoothing) / total)

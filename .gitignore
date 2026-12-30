@@ -36,6 +36,7 @@ htmlcov/
 
 # Generated experiment / benchmark outputs
 experiments/results.json
+experiments/.cache/
 *.model
 *.vocab
 

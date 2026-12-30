@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import math
+import re
 from typing import Iterable, Sequence
+
+_BYTE_TOKEN_RE = re.compile(r"^<0x[0-9A-Fa-f]{2}>$")
 
 
 def _byte_token_name(b: int) -> str:
@@ -23,8 +27,20 @@ class Vocabulary:
         special_tokens: Sequence[str] = ("<pad>", "<unk>", "<bos>", "<eos>"),
         fallback_cost: float = 20.0,
     ) -> None:
-        self.special_tokens: list[str] = list(dict.fromkeys(special_tokens))
-        self._special_set: set[str] = set(self.special_tokens)
+        seen_special: set[str] = set()
+        validated_special: list[str] = []
+        for tok in special_tokens:
+            if tok in seen_special:
+                raise ValueError(f"Duplicate special token: {tok!r}")
+            if _BYTE_TOKEN_RE.match(tok):
+                raise ValueError(
+                    f"Special token {tok!r} collides with canonical byte-fallback token format <0xXX>."
+                )
+            seen_special.add(tok)
+            validated_special.append(tok)
+
+        self.special_tokens: list[str] = validated_special
+        self._special_set: set[str] = seen_special
         self.fallback_cost: float = fallback_cost
 
         self._id_to_piece: list[bytes] = []
@@ -85,6 +101,8 @@ class Vocabulary:
         """Add or update a byte piece in the vocabulary and return its token ID."""
         if not piece:
             raise ValueError("Cannot add empty byte piece to vocabulary.")
+        if not math.isfinite(cost):
+            raise ValueError(f"Piece cost must be finite, got {cost!r}.")
 
         if len(piece) == 1:
             idx = self.byte_offset + piece[0]
@@ -151,12 +169,15 @@ class Vocabulary:
         """Export non-special pieces for deterministic JSON serialization."""
         records: list[dict[str, object]] = []
         for idx in range(self.byte_offset, len(self._id_to_token)):
+            cost = self._id_to_cost[idx]
+            if not math.isfinite(cost):
+                raise ValueError(f"Non-finite cost {cost!r} for token ID {idx} cannot be serialized.")
             records.append(
                 {
                     "id": idx,
                     "hex": self._id_to_piece[idx].hex(),
                     "token": self._id_to_token[idx],
-                    "cost": self._id_to_cost[idx],
+                    "cost": cost,
                 }
             )
         return records
@@ -171,8 +192,21 @@ class Vocabulary:
         """Reconstruct a Vocabulary from serialized records."""
         vocab = cls(special_tokens=special_tokens, fallback_cost=fallback_cost)
         sorted_records = sorted(records, key=lambda r: int(r["id"]))  # type: ignore[arg-type]
+        seen_bytes = 0
         for rec in sorted_records:
+            expected_id = int(rec["id"])  # type: ignore[arg-type]
             piece = bytes.fromhex(str(rec["hex"]))
             cost = float(rec["cost"])  # type: ignore[arg-type]
-            vocab.add_piece(piece, cost)
+            assigned_id = vocab.add_piece(piece, cost)
+            if assigned_id != expected_id:
+                raise ValueError(
+                    f"Corrupted vocabulary record: expected ID {expected_id} for piece {piece!r}, "
+                    f"but assigned ID {assigned_id} (missing or out-of-order records)."
+                )
+            if len(piece) == 1:
+                seen_bytes += 1
+        if seen_bytes != 256:
+            raise ValueError(
+                f"Corrupted vocabulary record: expected 256 canonical byte records, found {seen_bytes}."
+            )
         return vocab

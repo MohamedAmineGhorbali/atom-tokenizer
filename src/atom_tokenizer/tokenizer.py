@@ -54,15 +54,24 @@ class Tokenizer:
         cls,
         files: Sequence[str | Path],
         *,
-        vocab_size: int = 32000,
+        vocab_size: int | None = None,
         config: TrainerConfig | None = None,
         file_format: str | None = None,
         text_field: str = "text",
     ) -> Tokenizer:
-        """Train a new ATOM Tokenizer from plain-text or JSONL files."""
+        """Train a new ATOM Tokenizer from plain-text or JSONL files.
+
+        Pass either ``vocab_size`` (uses default ``TrainerConfig``) or ``config``.
+        If both are provided with conflicting sizes, raises ``ValueError``.
+        """
         if config is None:
-            cfg = TrainerConfig(vocab_size=vocab_size)
+            cfg = TrainerConfig(vocab_size=32000 if vocab_size is None else vocab_size)
         else:
+            if vocab_size is not None and vocab_size != config.vocab_size:
+                raise ValueError(
+                    f"Conflicting vocab_size={vocab_size} and config.vocab_size={config.vocab_size}. "
+                    "Pass only one or ensure they match."
+                )
             cfg = config
         trainer = TokenizerTrainer(cfg)
         vocab, tok_cfg = trainer.train_from_files(
@@ -75,13 +84,18 @@ class Tokenizer:
         cls,
         texts: Iterable[str],
         *,
-        vocab_size: int = 32000,
+        vocab_size: int | None = None,
         config: TrainerConfig | None = None,
     ) -> Tokenizer:
         """Train a new ATOM Tokenizer from an in-memory iterator of strings."""
         if config is None:
-            cfg = TrainerConfig(vocab_size=vocab_size)
+            cfg = TrainerConfig(vocab_size=32000 if vocab_size is None else vocab_size)
         else:
+            if vocab_size is not None and vocab_size != config.vocab_size:
+                raise ValueError(
+                    f"Conflicting vocab_size={vocab_size} and config.vocab_size={config.vocab_size}. "
+                    "Pass only one or ensure they match."
+                )
             cfg = config
         trainer = TokenizerTrainer(cfg)
         vocab, tok_cfg = trainer.train_from_iterator(texts)
@@ -104,13 +118,15 @@ class Tokenizer:
                 ids.append(bos_id)
 
         if text:
+            effective_sample = self.config.segmentation.sample if sample is None else sample
+            effective_temp = self.config.segmentation.temperature if temperature is None else temperature
             normalized = self.normalizer.normalize(text)
             chunks = [c.encode("utf-8") for c in self.pre_tokenizer.iter_split(normalized)]
             ids.extend(
                 self.engine.segment_chunks(
                     chunks,
-                    sample=sample,
-                    temperature=temperature,
+                    sample=effective_sample,
+                    temperature=effective_temp,
                     rng=self._rng,
                 )
             )

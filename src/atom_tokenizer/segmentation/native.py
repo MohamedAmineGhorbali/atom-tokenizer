@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 from pathlib import Path
 
@@ -24,7 +25,7 @@ def _find_library() -> Path | None:
 
 
 _LIB = None
-_LIB_PATH = _find_library()
+_LIB_PATH = None if os.environ.get("ATOM_FORCE_PYTHON") == "1" else _find_library()
 if _LIB_PATH is not None:
     try:
         _LIB = ctypes.CDLL(str(_LIB_PATH))
@@ -66,7 +67,7 @@ if _LIB_PATH is not None:
             ctypes.c_void_p,
             ctypes.c_char_p,
             ctypes.POINTER(ctypes.c_int32),
-            ctypes.POINTER(ctypes.c_int32),
+            ctypes.POINTER(ctypes.c_int64),
             ctypes.c_size_t,
             ctypes.POINTER(ctypes.c_double),
             ctypes.c_size_t,
@@ -76,6 +77,11 @@ if _LIB_PATH is not None:
         _LIB = None
 
 NATIVE_AVAILABLE: bool = _LIB is not None
+
+
+def is_native_available() -> bool:
+    """Return True if the compiled native C11 backend is loaded and active."""
+    return _LIB is not None and os.environ.get("ATOM_FORCE_PYTHON") != "1"
 
 
 class NativeTrie:
@@ -155,7 +161,10 @@ class NativeTrie:
 
         concat = b"".join(chunk for chunk, _ in weighted_chunks)
         lens_arr = (ctypes.c_int32 * num_chunks)(*(len(chunk) for chunk, _ in weighted_chunks))
-        weights_arr = (ctypes.c_int32 * num_chunks)(*(w for _, w in weighted_chunks))
+        max_i64 = (1 << 63) - 1
+        weights_arr = (ctypes.c_int64 * num_chunks)(
+            *(min(max(0, w), max_i64) for _, w in weighted_chunks)
+        )
         out_counts = (ctypes.c_double * num_tokens)()
 
         rc = _LIB.atom_trie_viterbi_counts(  # type: ignore[union-attr]

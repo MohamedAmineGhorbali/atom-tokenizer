@@ -38,21 +38,21 @@ def iter_documents(
     file_format: str | None = None,
     text_field: str = "text",
     encoding: str = "utf-8",
+    errors: str = "strict",
     normalizer: TextNormalizer | None = None,
     skip_empty: bool = True,
 ) -> Iterator[str]:
-    """Stream documents from plain-text or JSONL files.
+    """Stream documents line-by-line from plain-text or JSONL files.
 
-    Plain-text files yield one document per non-empty line (or full text if
-    line-by-line streaming is used). JSONL files extract ``text_field`` from
-    each JSON object line.
+    Plain-text files yield one document per line. JSONL files extract
+    ``text_field`` from each JSON object line.
     """
     for file_path in files:
         path = Path(file_path)
         if not path.exists():
             raise FileNotFoundError(f"Corpus file not found: {path}")
         fmt = _detect_format(path, file_format)
-        with path.open("r", encoding=encoding, errors="replace") as f:
+        with path.open("r", encoding=encoding, errors=errors) as f:
             for line_num, raw_line in enumerate(f, start=1):
                 if fmt == "jsonl":
                     stripped = raw_line.strip()
@@ -84,14 +84,15 @@ def split_corpus(
     deduplicate: bool = True,
     file_format: str | None = None,
     text_field: str = "text",
+    errors: str = "strict",
     normalization: NormalizationConfig | None = None,
 ) -> tuple[list[str], list[str], CorpusStats]:
     """Deterministically split corpus into train and eval sets without leakage.
 
-    Uses SHA-256 content hashing combined with ``seed`` to assign unique
-    documents to train or eval. When ``deduplicate=True`` (recommended), exact
-    duplicate documents are collapsed before splitting so identical text never
-    leaks between train and eval.
+    Uses SHA-256 content hashing combined with ``seed`` so identical documents
+    always hash to the same split bucket (preventing train/eval leakage).
+    When ``deduplicate=True`` (recommended), exact duplicate documents are
+    collapsed to reduce redundancy.
     """
     if not (0.0 < eval_ratio < 1.0):
         raise ValueError("eval_ratio must be in (0, 1).")
@@ -114,6 +115,7 @@ def split_corpus(
         files,
         file_format=file_format,
         text_field=text_field,
+        errors=errors,
         normalizer=normalizer,
         skip_empty=True,
     ):

@@ -6,12 +6,12 @@ import math
 import random
 
 from atom_tokenizer.config import SegmentationConfig
-from atom_tokenizer.segmentation.native import NATIVE_AVAILABLE, NativeTrie
+from atom_tokenizer.segmentation.native import NativeTrie, is_native_available
 from atom_tokenizer.segmentation.trie import ByteTrie
 from atom_tokenizer.vocabulary import Vocabulary
 
 _INF = float("inf")
-_TIE_EPS = 1e-12
+_REL_TIE_EPS = 1e-9
 
 
 def _logsumexp(values: list[float]) -> float:
@@ -38,7 +38,11 @@ class SegmentationEngine:
         self.vocabulary = vocabulary
         self.config = config or SegmentationConfig()
         self.trie = ByteTrie()
-        self._native_trie: NativeTrie | None = NativeTrie(max(2048, vocabulary.vocab_size * 2)) if (use_native and NATIVE_AVAILABLE) else None
+        self._native_trie: NativeTrie | None = (
+            NativeTrie(max(2048, vocabulary.vocab_size * 2))
+            if (use_native and is_native_available())
+            else None
+        )
         self._build_trie()
 
     def _build_trie(self) -> None:
@@ -138,19 +142,25 @@ class SegmentationEngine:
                 if tid != -1:
                     j = pos + 1
                     cand = costs[node] + dp[j]
-                    if cand < best_cost - _TIE_EPS:
+                    if math.isinf(best_cost):
                         best_cost = cand
                         best_end = j
                         best_tid = tid
-                    elif abs(cand - best_cost) <= _TIE_EPS:
-                        if longest_first and j > best_end:
+                    else:
+                        tol = _REL_TIE_EPS * max(1.0, abs(best_cost))
+                        if cand < best_cost - tol:
                             best_cost = cand
                             best_end = j
                             best_tid = tid
-                        elif not longest_first and j < best_end:
-                            best_cost = cand
-                            best_end = j
-                            best_tid = tid
+                        elif abs(cand - best_cost) <= tol:
+                            if longest_first and j > best_end:
+                                best_cost = cand
+                                best_end = j
+                                best_tid = tid
+                            elif not longest_first and j < best_end:
+                                best_cost = cand
+                                best_end = j
+                                best_tid = tid
 
             dp[i] = best_cost
             next_end[i] = best_end

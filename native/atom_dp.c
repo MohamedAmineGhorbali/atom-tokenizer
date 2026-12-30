@@ -18,7 +18,7 @@
 #define ATOM_API
 #endif
 
-#define TIE_EPS 1e-12
+#define REL_TIE_EPS 1e-9
 #define STACK_MAX_N 2048
 
 typedef struct {
@@ -87,7 +87,6 @@ static int add_edge(CompactNode* node, uint8_t b, int32_t child) {
         node->edges = new_edges;
         node->cap_edges = new_cap;
     }
-    /* Insert keeping edges sorted by byte */
     uint16_t pos = n;
     while (pos > 0 && node->edges[pos - 1].byte > b) {
         node->edges[pos] = node->edges[pos - 1];
@@ -199,15 +198,24 @@ static size_t segment_internal(
             if (tid >= 0) {
                 size_t j = pos + 1;
                 double cand = nodes[node].cost + dp[j];
-                if (cand < best_cost - TIE_EPS) {
+                if (isinf(best_cost)) {
                     best_cost = cand;
                     best_end = j;
                     best_tid = tid;
-                } else if (fabs(cand - best_cost) <= TIE_EPS) {
-                    if ((longest_first && j > best_end) || (!longest_first && j < best_end)) {
+                } else {
+                    double scale = fabs(best_cost);
+                    if (scale < 1.0) scale = 1.0;
+                    double tol = REL_TIE_EPS * scale;
+                    if (cand < best_cost - tol) {
                         best_cost = cand;
                         best_end = j;
                         best_tid = tid;
+                    } else if (fabs(cand - best_cost) <= tol) {
+                        if ((longest_first && j > best_end) || (!longest_first && j < best_end)) {
+                            best_cost = cand;
+                            best_end = j;
+                            best_tid = tid;
+                        }
                     }
                 }
             }
@@ -233,7 +241,9 @@ ATOM_API int32_t atom_trie_segment(
     int longest_first,
     int32_t* out_ids
 ) {
-    if (!trie || !data || !out_ids || n == 0) return 0;
+    if (!trie || !out_ids) return -1;
+    if (n == 0) return 0;
+    if (!data) return -1;
 
     if (n <= STACK_MAX_N) {
         double dp[STACK_MAX_N + 1];
@@ -268,6 +278,7 @@ ATOM_API int64_t atom_trie_segment_batch(
 ) {
     if (!trie || !out_ids) return -1;
     if (num_chunks == 0) return 0;
+    if (!concat_chunks || !chunk_lens) return -1;
 
     double stack_dp[STACK_MAX_N + 1];
     size_t stack_end[STACK_MAX_N];
@@ -276,7 +287,9 @@ ATOM_API int64_t atom_trie_segment_batch(
     size_t in_offset = 0;
     size_t out_offset = 0;
     for (size_t c = 0; c < num_chunks; ++c) {
-        size_t n = (size_t)chunk_lens[c];
+        int32_t raw_len = chunk_lens[c];
+        if (raw_len < 0) return -1;
+        size_t n = (size_t)raw_len;
         if (n == 0) continue;
 
         if (n <= STACK_MAX_N) {
@@ -319,14 +332,17 @@ ATOM_API int atom_trie_viterbi_counts(
     const AtomTrie* trie,
     const uint8_t* concat_chunks,
     const int32_t* chunk_lens,
-    const int32_t* chunk_weights,
+    const int64_t* chunk_weights,
     size_t num_chunks,
     double* out_counts,
     size_t num_tokens
 ) {
     if (!trie || !out_counts) return -1;
-    memset(out_counts, 0, num_tokens * sizeof(double));
+    if (num_tokens > 0) {
+        memset(out_counts, 0, num_tokens * sizeof(double));
+    }
     if (num_chunks == 0) return 0;
+    if (num_tokens == 0 || !concat_chunks || !chunk_lens || !chunk_weights) return -1;
 
     double stack_dp[STACK_MAX_N + 1];
     size_t stack_end[STACK_MAX_N];
@@ -335,7 +351,9 @@ ATOM_API int atom_trie_viterbi_counts(
 
     size_t offset = 0;
     for (size_t c = 0; c < num_chunks; ++c) {
-        size_t n = (size_t)chunk_lens[c];
+        int32_t raw_len = chunk_lens[c];
+        if (raw_len < 0) return -1;
+        size_t n = (size_t)raw_len;
         double w = (double)chunk_weights[c];
         if (n == 0) continue;
 
@@ -344,7 +362,10 @@ ATOM_API int atom_trie_viterbi_counts(
                 trie, concat_chunks + offset, n, 1, stack_out, stack_dp, stack_end, stack_tid
             );
             for (size_t k = 0; k < out_len; ++k) {
-                out_counts[stack_out[k]] += w;
+                int32_t tid = stack_out[k];
+                if (tid >= 0 && (size_t)tid < num_tokens) {
+                    out_counts[tid] += w;
+                }
             }
         } else {
             double* dp = (double*)malloc((n + 1) * sizeof(double));
@@ -359,7 +380,10 @@ ATOM_API int atom_trie_viterbi_counts(
                 trie, concat_chunks + offset, n, 1, out_ids, dp, next_end, next_tid
             );
             for (size_t k = 0; k < out_len; ++k) {
-                out_counts[out_ids[k]] += w;
+                int32_t tid = out_ids[k];
+                if (tid >= 0 && (size_t)tid < num_tokens) {
+                    out_counts[tid] += w;
+                }
             }
             free(dp); free(next_end); free(next_tid); free(out_ids);
         }

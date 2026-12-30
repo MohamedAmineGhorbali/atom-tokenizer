@@ -15,7 +15,11 @@ TrainingAlgorithm = Literal["unigram_mdl", "pmi_minpiece"]
 
 @dataclass(slots=True)
 class NormalizationConfig:
-    """Configuration for Unicode normalization and text preprocessing."""
+    """Configuration for Unicode normalization and text preprocessing.
+
+    Note: ``collapse_whitespace`` collapses runs of spaces and tabs (``[ \\t]+``)
+    to a single space while preserving newlines.
+    """
 
     form: NormalizationForm = "NFC"
     lowercase: bool = False
@@ -108,6 +112,7 @@ class TrainerConfig:
     pmi_beta: float = 0.5
     pmi_batch_merges: int = 256
     max_unique_chunks: int = 200_000
+    max_pmi_bigrams: int = 1_000_000
     normalization: NormalizationConfig = field(default_factory=NormalizationConfig)
     pre_tokenization: PreTokenizationConfig = field(default_factory=PreTokenizationConfig)
     segmentation: SegmentationConfig = field(default_factory=SegmentationConfig)
@@ -124,6 +129,18 @@ class TrainerConfig:
             raise ValueError(f"Invalid algorithm: {self.algorithm!r}. Expected one of {valid_algos}.")
         if self.max_piece_length < 2:
             raise ValueError("max_piece_length must be >= 2.")
+        if self.min_frequency < 1:
+            raise ValueError("min_frequency must be >= 1.")
+        if self.num_iterations < 1:
+            raise ValueError("num_iterations must be >= 1.")
+        if self.seed_vocab_multiplier < 1:
+            raise ValueError("seed_vocab_multiplier must be >= 1.")
+        if self.pmi_batch_merges < 1:
+            raise ValueError("pmi_batch_merges must be >= 1.")
+        if self.max_unique_chunks < 1:
+            raise ValueError("max_unique_chunks must be >= 1.")
+        if self.max_pmi_bigrams < 1:
+            raise ValueError("max_pmi_bigrams must be >= 1.")
         if not (0.0 < self.prune_fraction < 1.0):
             raise ValueError("prune_fraction must be in (0, 1).")
 

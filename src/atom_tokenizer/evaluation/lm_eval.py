@@ -33,6 +33,7 @@ class LMEvalResult:
     train_tokens: int
     val_tokens: int
     val_bytes: int
+    train_bytes_seen: int
     final_train_loss: float
     val_token_loss: float
     val_bits_per_byte: float
@@ -138,7 +139,7 @@ def run_lm_benchmark(
     torch.manual_seed(cfg.seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    train_ids, _ = _encode_stream(adapter, train_docs)
+    train_ids, train_bytes = _encode_stream(adapter, train_docs)
     val_ids, val_bytes = _encode_stream(adapter, val_docs)
 
     if len(train_ids) <= cfg.block_size + 1 or len(val_ids) <= cfg.block_size + 1:
@@ -203,6 +204,8 @@ def run_lm_benchmark(
 
     tokens_seen = cfg.steps * cfg.batch_size * cfg.block_size
     approx_flops = 6.0 * num_params * tokens_seen
+    train_bytes_per_tok = train_bytes / max(len(train_ids), 1)
+    train_bytes_seen = int(round(tokens_seen * train_bytes_per_tok))
     bytes_per_tok = val_bytes / max(len(val_ids), 1)
 
     return LMEvalResult(
@@ -211,6 +214,7 @@ def run_lm_benchmark(
         train_tokens=len(train_ids),
         val_tokens=len(val_ids),
         val_bytes=val_bytes,
+        train_bytes_seen=train_bytes_seen,
         final_train_loss=loss_curve[-1],
         val_token_loss=val_token_loss,
         val_bits_per_byte=bpb,

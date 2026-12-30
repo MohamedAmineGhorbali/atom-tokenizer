@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from setuptools import setup
@@ -29,7 +30,8 @@ def _compile_native(out_dir: Path) -> None:
 
     cc = shutil.which("gcc") or shutil.which("clang")
     if cc is not None:
-        cmd = [cc, "-O3", "-std=c11", "-shared"]
+        shared_flag = "-dynamiclib" if sys.platform == "darwin" else "-shared"
+        cmd = [cc, "-O3", "-std=c11", shared_flag]
         if sys.platform != "win32":
             cmd.append("-fPIC")
         cmd.extend([str(src), "-o", str(out_file), "-lm"])
@@ -39,9 +41,20 @@ def _compile_native(out_dir: Path) -> None:
     if sys.platform == "win32":
         cl = shutil.which("cl")
         if cl is not None:
-            cmd = [cl, "/O2", "/LD", str(src), f"/Fe:{out_file}"]
-            subprocess.check_call(cmd)
-            return
+            with tempfile.TemporaryDirectory() as tmp:
+                obj_file = Path(tmp) / "atom_dp.obj"
+                cmd = [
+                    cl,
+                    "/O2",
+                    "/std:c11",
+                    "/LD",
+                    f"/Fo:{obj_file}",
+                    str(src),
+                    "/link",
+                    f"/OUT:{out_file}",
+                ]
+                subprocess.check_call(cmd)
+                return
 
     print(
         "[atom-tokenizer] Warning: No C compiler (gcc/clang/cl) found; "
@@ -55,19 +68,18 @@ class BuildPyWithNative(build_py):
 
     def run(self) -> None:
         super().run()
-        # Compile into source tree (for editable installs) and build_lib (for wheels)
-        src_pkg_dir = Path(__file__).resolve().parent / "src" / "atom_tokenizer" / "segmentation"
+        if self.editable_mode:
+            target_dir = Path(__file__).resolve().parent / "src" / "atom_tokenizer" / "segmentation"
+        else:
+            target_dir = Path(self.build_lib) / "atom_tokenizer" / "segmentation"
+
         try:
-            _compile_native(src_pkg_dir)
+            _compile_native(target_dir)
         except Exception as exc:
-            print(f"[atom-tokenizer] Warning: Native C11 build failed ({exc}); using Python fallback.", file=sys.stderr)
-
-        if not self.editable_mode:
-            build_pkg_dir = Path(self.build_lib) / "atom_tokenizer" / "segmentation"
-            built_bin = src_pkg_dir / _target_filename()
-            if built_bin.exists():
-                build_pkg_dir.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(built_bin, build_pkg_dir / _target_filename())
+            print(
+                f"[atom-tokenizer] Warning: Native C11 build failed ({exc}); using Python fallback.",
+                file=sys.stderr,
+            )
 
 
-setup(cmdclass={"build_py": BuildPyWithNative})
+setup(cmdclass={"build_py": BuildPyWithNative}, zip_safe=False)

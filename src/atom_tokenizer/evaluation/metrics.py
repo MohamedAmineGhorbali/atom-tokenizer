@@ -89,20 +89,27 @@ def evaluate_tokenizer(
     total_chars = sum(len(d) for d in eval_docs)
     total_bytes = sum(len(d.encode("utf-8")) for d in eval_docs)
 
-    # Encode with memory & timing measurement
-    tracemalloc.start()
+    # Warmup pass
+    if eval_docs:
+        _ = adapter.encode(eval_docs[0])
+
+    # Pure encode timing (no tracemalloc overhead)
     t0 = time.perf_counter()
     encoded_docs = [adapter.encode(d) for d in eval_docs]
     encode_elapsed = max(time.perf_counter() - t0, 1e-9)
-    _, peak_bytes = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
 
     total_tokens = sum(len(ids) for ids in encoded_docs)
 
-    # Decode timing & roundtrip check
+    # Pure decode timing
     t1 = time.perf_counter()
     decoded_docs = [adapter.decode(ids) for ids in encoded_docs]
     decode_elapsed = max(time.perf_counter() - t1, 1e-9)
+
+    # Separate peak memory measurement
+    tracemalloc.start()
+    _ = [adapter.encode(d) for d in eval_docs]
+    _, peak_bytes = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
 
     exact_matches = sum(1 for orig, dec in zip(eval_docs, decoded_docs) if orig == dec)
     unk_id = adapter.unk_token_id

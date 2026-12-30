@@ -4,7 +4,7 @@
 
 Tokenization defines the discrete representational interface between raw text and neural language models. While **Byte Pair Encoding (BPE)** (Sennrich et al., 2016) and **Byte-Level BPE** (Radford et al., 2019) dominate modern LLM pipelines, their greedy, merge-order-dependent encoding is not optimal under either information-theoretic or minimum-token-count objectives. Conversely, recent research on **Minimum-Piece Segmentation** (e.g., PathPiece, Schmidt et al., EMNLP 2024; `sanderland/ctok`) demonstrates that framing segmentation as shortest-path optimization over a vocabulary yields strictly shorter sequences, while also revealing that raw compression alone does not guarantee superior downstream language modeling.
 
-**ATOM** (*Adaptive Trie-Optimized Minimum-cost* Tokenizer) is an independent, production-quality tokenizer architecture designed to investigate and unify:
+**ATOM** (*Trie-Accelerated Minimum-cost* Tokenizer) is an independent, research-grade tokenizer architecture designed to investigate and unify:
 1. **Minimum-cost dynamic programming segmentation** over a prefix trie ($L(x) = \min \sum_i \text{cost}(t_i)$).
 2. **Two genuinely distinct vocabulary learning algorithms** operating under identical corpus and vocabulary budgets:
    - **Unigram-MDL (`unigram_mdl`)**: Top-down Expectation-Maximization + Minimum Description Length pruning with probabilistic costs $\text{cost}(t_i) = -\log P(t_i)$.
@@ -50,7 +50,7 @@ Schmidt et al. (2024, *"Tokenization Is More Than Compression"*) showed across 6
 
 ### 4.1 Pipeline Overview
 ```
-Raw Text ─▶ Normalization (NFC/NFKC/None) ─▶ Pre-Tokenization (Regex / Boundary / Raw)
+Raw Text ─▶ Normalization (NFC/NFKC/NFD/NFKD/none) ─▶ Pre-Tokenization (Regex / Boundary / Raw)
    ─▶ UTF-8 Byte Conversion ─▶ Prefix-Trie DP Segmentation ─▶ Token IDs
 ```
 Decoding maps token IDs back to UTF-8 byte sequences, concatenates them, and decodes UTF-8 with `errors="replace"` only if corrupted, guaranteeing **exact lossless round-tripping** for all valid Unicode strings.
@@ -65,15 +65,15 @@ $$L(x) = \min_{S:\, \text{concat}(S) = x} \sum_{i=1}^{k} \text{cost}(t_i)$$
   $\text{cost}(t) = -\log P(t)$, where $P(t)$ is the learned unigram probability. Minimizing $\sum \text{cost}(t_i)$ is equivalent to maximizing $\prod P(t_i)$ (Viterbi decoding).
 - **Minimum-Piece Cost Mode** (`objective="min_piece"`):
   $\text{cost}(t) = 1.0$ for learned multi-byte/char pieces, and $\text{cost}(b) = 1.0 + \epsilon_{\text{fallback}}$ for fallback single bytes (so multi-byte UTF-8 characters or learned pieces are preferred over raw fallback bytes when tied).
-- **Deterministic Tie-Breaking**: When two segmentations achieve identical minimum cost (within floating-point tolerance $10^{-12}$), ATOM breaks ties deterministically by **longest first piece** at each DP position (and lexicographically smaller byte sequence if needed).
-- **Subword Regularization** (`sample=True`, temperature $\alpha > 0$):
-  Runs a forward pass computing log-sum-exp partition values $Z_i = \log \sum_{j < i} \exp(Z_j - \alpha \cdot \text{cost}(x_{j:i}))$ and samples backward from $N$ to $0$.
+- **Deterministic Tie-Breaking**: When two segmentations achieve identical minimum cost (within relative floating-point tolerance $10^{-9} \cdot \max(1, |\text{cost}|)$), ATOM breaks ties deterministically on the first piece at each DP position—configurable via `SegmentationConfig.tie_breaking` (`"longest_first"` by default, or `"shortest_first"`).
+- **Subword Regularization** (`sample=True`, temperature $T = 1/\alpha > 0$):
+  Runs a backward pass computing log-sum-exp partition values $\log \beta_i = \log \sum_{j > i} \exp(-\alpha \cdot \text{cost}(x_{i:j}) + \log \beta_j)$ and samples forward from $0$ to $N$.
 
 ### 4.3 Prefix-Trie Dynamic Programming Engine
 To avoid $O(N^2)$ substring hashing:
 1. All vocabulary byte-pieces are inserted into a compact **Prefix Trie** (`ByteTrie`), storing `(token_id, cost)` at terminal nodes and tracking `max_piece_len`.
-2. Forward DP iterates $i = 0 \dots N-1$. At position $i$, it walks the trie character-by-character (byte-by-byte) along $x[i : i + L_{\max}]$.
-3. Each terminal node reached at $j$ updates `dp[j]` in $O(1)$ amortized time. Total complexity is $O(N \cdot L_{\max})$, which is linear in $N$ for bounded $L_{\max}$.
+2. Backward DP iterates $i = N-1 \dots 0$. At position $i$, it walks the trie byte-by-byte along $x[i : i + L_{\max}]$.
+3. Each terminal node reached at $j$ updates `dp[i]` in $O(1)$ amortized time. Total complexity is $O(N \cdot L_{\max})$, which is linear in $N$ for bounded $L_{\max}$.
 
 ### 4.4 Vocabulary Learning Algorithms
 
@@ -81,7 +81,7 @@ To avoid $O(N^2)$ substring hashing:
 1. **Pre-tokenize** corpus into counted chunks `(bytes_chunk, count)`.
 2. **Seed Vocabulary**: Mine frequent substrings up to `max_piece_length` (default 16 bytes) using a bounded frequency/suffix counter, keeping top `seed_vocab_size` (e.g., $4\times$ target `vocab_size`) plus all 256 base bytes.
 3. **EM Loop**:
-   - *E-step*: Run Forward-Backward (or Viterbi) over unique pre-tokens weighted by corpus count to accumulate expected piece counts $E[t]$.
+   - *E-step*: Run Viterbi DP (`_viterbi_segment_counts` / `ntrie.viterbi_counts`) over unique pre-tokens weighted by corpus count to accumulate piece counts $E[t]$.
    - *M-step*: Update $P(t) = (E[t] + \alpha_{\text{smooth}}) / \sum_{t'} (E[t'] + \alpha_{\text{smooth}})$.
 4. **MDL Pruning**:
    - For each non-base piece $t$, estimate the corpus log-likelihood loss $\Delta \mathcal{L}(t)$ if $t$ were removed and replaced by its best alternative segmentation, minus a description-length penalty $\lambda \cdot |t|$.
@@ -97,16 +97,21 @@ To avoid $O(N^2)$ substring hashing:
      $$\text{score}(t_a, t_b) = f(t_a, t_b) \cdot \max\left(0, \log \frac{P(t_a, t_b)}{P(t_a)P(t_b)}\right)^\beta$$
      (with configurable $\beta \in [0, 1]$ interpolating between pure frequency and PMI).
    - Select top-$K$ non-overlapping candidates per round (batch merging for speed and diversity), add $t_a \circ t_b$ to $\mathcal{V}$, and re-segment.
-4. **Pruning & Cost Assignment**:
-   - Prune low-utility pieces if $|\mathcal{V}| > V_{\text{target}}$ based on corpus token savings.
-   - Assign either uniform `min_piece` costs ($\text{cost}(t) = 1.0$) or corpus-frequency costs ($\text{cost}(t) = -\log P(t)$).
+4. **Cost Assignment**:
+   - Stop adding merges once $|\mathcal{V}| = V_{\text{target}}$ (or no candidate meets `min_frequency`).
+   - Run exact DP over the corpus to assign either uniform `min_piece` costs ($\text{cost}(t) = 1.0$) or empirical probabilistic costs ($\text{cost}(t) = -\log P(t)$).
 
 ### 4.5 Repository Structure
 ```
 atom-tokenizer/
 ├── pyproject.toml
+├── setup.py
+├── MANIFEST.in
 ├── README.md
+├── native/
+│   └── atom_dp.c              # Compact C11 sorted-edge trie + batch DP kernel
 ├── docs/
+│   ├── index.html
 │   └── research_and_architecture.md
 ├── src/atom_tokenizer/
 │   ├── __init__.py
@@ -117,6 +122,7 @@ atom-tokenizer/
 │   ├── segmentation/
 │   │   ├── __init__.py
 │   │   ├── trie.py            # Byte-level Prefix Trie
+│   │   ├── native.py          # ctypes bindings for atom_dp
 │   │   └── engine.py          # DP min-cost, tie-breaking, FFBS sampling
 │   ├── algorithms/
 │   │   ├── __init__.py
@@ -131,7 +137,7 @@ atom-tokenizer/
 │       ├── metrics.py         # Compression, coverage, throughput, memory
 │       ├── baselines.py       # HF BPE, SP BPE, SP Unigram wrappers
 │       └── lm_eval.py         # Small PyTorch Transformer LM benchmark
-├── tests/                     # Comprehensive pytest suite
+├── tests/                     # 20 pytest unit & integration tests
 ├── benchmarks/                # Throughput & memory benchmarks
 ├── experiments/               # Reproducible comparison & LM scripts
 └── examples/                  # Quickstart & usage examples

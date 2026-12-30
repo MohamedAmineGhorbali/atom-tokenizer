@@ -7,12 +7,12 @@ from collections import Counter
 
 from atom_tokenizer.algorithms.base import BaseTrainerAlgorithm
 from atom_tokenizer.config import TrainerConfig
-from atom_tokenizer.segmentation.native import NATIVE_AVAILABLE, NativeTrie
+from atom_tokenizer.segmentation.native import NativeTrie, is_native_available
 from atom_tokenizer.segmentation.trie import ByteTrie
 from atom_tokenizer.vocabulary import Vocabulary
 
 _INF = float("inf")
-_TIE_EPS = 1e-12
+_REL_TIE_EPS = 1e-9
 
 
 def _viterbi_segment_counts(
@@ -52,12 +52,18 @@ def _viterbi_segment_counts(
                 if tid != -1:
                     j = pos + 1
                     cand = costs[node] + dp[j]
-                    if cand < best_cost - _TIE_EPS or (
-                        abs(cand - best_cost) <= _TIE_EPS and j > best_end
-                    ):
+                    if math.isinf(best_cost):
                         best_cost = cand
                         best_end = j
                         best_tid = tid
+                    else:
+                        tol = _REL_TIE_EPS * max(1.0, abs(best_cost))
+                        if cand < best_cost - tol or (
+                            abs(cand - best_cost) <= tol and j > best_end
+                        ):
+                            best_cost = cand
+                            best_end = j
+                            best_tid = tid
 
             dp[i] = best_cost
             next_end[i] = best_end
@@ -175,7 +181,7 @@ class UnigramMDLAlgorithm(BaseTrainerAlgorithm):
             for p in pieces:
                 vocab.add_piece(p, piece_costs.get(p, 8.0))
             trie = ByteTrie()
-            ntrie = NativeTrie(max(2048, vocab.vocab_size * 2)) if NATIVE_AVAILABLE else None
+            ntrie = NativeTrie(max(2048, vocab.vocab_size * 2)) if is_native_available() else None
             for tid, piece, cost in vocab.iter_pieces():
                 trie.insert(piece, tid, cost)
                 if ntrie is not None:
@@ -192,6 +198,8 @@ class UnigramMDLAlgorithm(BaseTrainerAlgorithm):
                     else _viterbi_segment_counts(weighted_chunks, trie, vocab.vocab_size)
                 )
                 total = sum(counts[vocab.byte_offset :]) + smoothing * (vocab.vocab_size - vocab.byte_offset)
+                if total <= 0.0:
+                    total = 1.0
                 for b in range(256):
                     tid = vocab.byte_offset + b
                     c = counts[tid]
@@ -247,9 +255,13 @@ class UnigramMDLAlgorithm(BaseTrainerAlgorithm):
                 else _viterbi_segment_counts(weighted_chunks, trie, vocab.vocab_size)
             )
             total = sum(final_counts[vocab.byte_offset :]) + smoothing * (vocab.vocab_size - vocab.byte_offset)
+            if total <= 0.0:
+                total = 1.0
             for tid, piece, _ in vocab.iter_pieces():
                 c = final_counts[tid]
                 if len(piece) == 1 and c <= 0.0:
+                    cost = config.segmentation.fallback_cost
+                elif c <= 0.0 and total <= smoothing * (vocab.vocab_size - vocab.byte_offset):
                     cost = config.segmentation.fallback_cost
                 else:
                     cost = -math.log((c + smoothing) / total)

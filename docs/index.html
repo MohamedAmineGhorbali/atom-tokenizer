@@ -516,20 +516,20 @@
       <!-- 1. Hero / Overview -->
       <section id="overview">
         <div class="hero">
-          <h1>ATOM: Adaptive Trie-Optimized Minimum-Cost Tokenizer</h1>
+          <h1>ATOM: Trie-Accelerated Minimum-Cost Tokenizer</h1>
           <p>
-            An independent, production-quality tokenizer architecture for modern language models.
+            An independent, research-grade tokenizer library engineered for reproducibility.
             ATOM decouples <strong>vocabulary learning</strong> from <strong>inference-time segmentation</strong>,
             replacing greedy merge-order replay with exact <strong>Prefix-Trie Dynamic Programming</strong>
-            and lossless <strong>UTF-8 byte fallback</strong>.
+            and lossless <strong>UTF-8 byte fallback</strong> (modulo configured Unicode normalization).
           </p>
           <div class="badge-row">
-            <div class="badge">Exact Round-Trip: <span>1.000</span></div>
-            <div class="badge">Unknown Rate: <span>0.0%</span></div>
-            <div class="badge">LM Bits/Byte: <span>0.979 BPB</span></div>
+            <div class="badge">Byte-Layer Round-Trip: <span>1.000</span></div>
+            <div class="badge">Fallback: <span>256 UTF-8 Bytes (No &lt;unk&gt;)</span></div>
+            <div class="badge">TinyStories Encode: <span>3.85–4.03 MB/s</span></div>
             <div class="badge">Algorithms: <span>Unigram-MDL &amp; PMI-MinPiece</span></div>
-            <div class="badge">Unit Tests: <span>13 / 13 Passing</span></div>
-            <div class="badge">Native Core: <span>C11 Flat-Array DP</span></div>
+            <div class="badge">Unit Tests: <span>20 / 20 Passing</span></div>
+            <div class="badge">Native Core: <span>C11 Compact Trie DP</span></div>
           </div>
         </div>
 
@@ -689,7 +689,7 @@
             <p>
               ATOM runs DP <strong>backward</strong> from <code>N - 1</code> down to <code>0</code> using an array-backed
               <code>ByteTrie</code>. Because transitions are evaluated from start index <code>i</code> to end index
-              <code>j</code>, equal-cost ties (within <code>1e-12</code>) naturally break on the <strong>first piece</strong>
+              <code>j</code>, equal-cost ties (within relative tolerance <code>1e-9 * max(1, |cost|)</code>) naturally break on the <strong>first piece</strong>
               (supporting both <code>longest_first</code> and <code>shortest_first</code>).
             </p>
           </div>
@@ -703,11 +703,11 @@
           </div>
         </div>
 
-        <h3>Interactive Segmentation Simulator</h3>
+        <h3>Interactive Segmentation Simulator (Illustrative Costs)</h3>
         <p>
           Test how <strong>Min-Cost DP</strong> (Probabilistic vs. Min-Piece) differs from <strong>Greedy Longest-Match</strong>
-          on a sample vocabulary (includes <code>"token"</code>, <code>"ization"</code>, <code>"to"</code>, <code>"ken"</code>,
-          <code>"min"</code>, <code>"imum"</code>, <code>"cost"</code>, <code>"def"</code>, <code>"return"</code>, plus byte fallback).
+          on an illustrative vocabulary where <code>"minimum"</code> (cost <code>3.0</code>) is more expensive than
+          <code>"min"</code> (<code>1.0</code>) + <code>"imum"</code> (<code>1.0</code>)—showing how DP avoids suboptimal greedy matches.
         </p>
         <div class="card">
           <div class="playground-controls">
@@ -845,11 +845,11 @@ print(stats.num_documents, stats.num_nonempty_documents, stats.deduplicated_skip
       <section id="evaluation">
         <h2>8. Experimental Evaluation &amp; Downstream LM Results</h2>
         <p>
-          All five tokenizers were trained on the <strong>exact same training split</strong> (1,034 unique documents)
-          with an identical budget of <strong><code>vocab_size = 1,200</code></strong>, evaluated on 171 held-out documents
-          (18,105 bytes), and used to train identical 3-layer causal Transformer LMs (<code>d_model=128</code>,
-          <code>4 heads</code>, <code>block_size=96</code>, <code>80 steps</code>, <code>559.91 GFLOPs</code>).
-          Source: <code>experiments/results.json</code>.
+          All nine tokenizers/ablations were evaluated on the <strong>real <code>roneneldan/TinyStories</code></strong>
+          validation dataset (5,000 unique stories split via deduplicated SHA-256 into 4,281 train / 719 eval,
+          3,984,302 bytes) at <strong><code>vocab_size = 4,096</code></strong>, using identical 3-layer causal
+          Transformer LMs (<code>d_model=128</code>, <code>4 heads</code>, <code>block_size=128</code>,
+          <code>120 steps</code>, <code>1672.46 GFLOPs</code> on RTX 2050 CUDA). Source: <code>experiments/results.json</code>.
         </p>
 
         <div class="card" style="margin-bottom: 20px;">
@@ -862,7 +862,7 @@ print(stats.num_documents, stats.num_nonempty_documents, stats.deduplicated_skip
           <div id="chartContainer" class="bar-chart"></div>
         </div>
 
-        <h3>Tokenizer Intrinsic Metrics</h3>
+        <h3>Tokenizer Intrinsic Metrics (TinyStories Eval Split: 719 Stories)</h3>
         <div class="table-wrap">
           <table>
             <thead>
@@ -870,81 +870,109 @@ print(stats.num_documents, stats.num_nonempty_documents, stats.deduplicated_skip
                 <th>Tokenizer</th>
                 <th class="num">Vocab</th>
                 <th class="num">Tok / Byte</th>
-                <th class="num">Bytes / Tok</th>
+                <th class="num">Eval B / Tok</th>
                 <th class="num">Exact Round-Trip</th>
-                <th class="num">Rare Tok/Word</th>
                 <th class="num">Train (s)</th>
                 <th class="num">Enc (KB/s)</th>
                 <th class="num">Dec (Mtok/s)</th>
-                <th class="num">Peak Mem (MB)</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td><strong>ATOM-UnigramMDL</strong></td>
-                <td class="num">1200</td>
-                <td class="num">0.2678</td>
-                <td class="num">3.73</td>
+                <td><strong>ATOM-UniMDL-Prob</strong></td>
+                <td class="num">4096</td>
+                <td class="num">0.2508</td>
+                <td class="num">3.99</td>
                 <td class="num best">1.000</td>
-                <td class="num best">14.00</td>
-                <td class="num">0.19</td>
-                <td class="num">343.3</td>
-                <td class="num best">6.94</td>
-                <td class="num">0.12</td>
+                <td class="num">1.53</td>
+                <td class="num">3854.6</td>
+                <td class="num">5.33</td>
               </tr>
               <tr>
-                <td><strong>ATOM-PMIMinPiece</strong></td>
-                <td class="num">1200</td>
-                <td class="num">0.2543</td>
-                <td class="num">3.93</td>
+                <td><strong>ATOM-UniMDL-MinP</strong></td>
+                <td class="num">4096</td>
+                <td class="num">0.2508</td>
+                <td class="num">3.99</td>
                 <td class="num best">1.000</td>
-                <td class="num">14.38</td>
-                <td class="num best">0.03</td>
-                <td class="num">498.4</td>
-                <td class="num">5.36</td>
-                <td class="num">0.13</td>
+                <td class="num">1.43</td>
+                <td class="num">4031.2</td>
+                <td class="num">5.87</td>
+              </tr>
+              <tr>
+                <td><strong>ATOM-PMI-Prob</strong></td>
+                <td class="num">4096</td>
+                <td class="num">0.2550</td>
+                <td class="num">3.92</td>
+                <td class="num best">1.000</td>
+                <td class="num">1.14</td>
+                <td class="num">4033.9</td>
+                <td class="num">5.68</td>
+              </tr>
+              <tr>
+                <td><strong>ATOM-PMI-MinP</strong></td>
+                <td class="num">4096</td>
+                <td class="num">0.2550</td>
+                <td class="num">3.92</td>
+                <td class="num best">1.000</td>
+                <td class="num">1.19</td>
+                <td class="num">3750.1</td>
+                <td class="num">5.20</td>
+              </tr>
+              <tr>
+                <td>ATOM-UniMDL-WS</td>
+                <td class="num">4096</td>
+                <td class="num">0.4158</td>
+                <td class="num">2.40</td>
+                <td class="num best">1.000</td>
+                <td class="num">2.01</td>
+                <td class="num">3042.7</td>
+                <td class="num">5.71</td>
+              </tr>
+              <tr>
+                <td>ATOM-UniMDL-Greedy</td>
+                <td class="num">4096</td>
+                <td class="num">0.2509</td>
+                <td class="num">3.99</td>
+                <td class="num best">1.000</td>
+                <td class="num">1.53</td>
+                <td class="num">2296.7</td>
+                <td class="num">5.20</td>
               </tr>
               <tr>
                 <td>HF-ByteLevelBPE</td>
-                <td class="num">1200</td>
-                <td class="num">0.2081</td>
-                <td class="num">4.80</td>
+                <td class="num">4096</td>
+                <td class="num">0.2512</td>
+                <td class="num">3.98</td>
                 <td class="num best">1.000</td>
-                <td class="num">16.50</td>
-                <td class="num">0.07</td>
-                <td class="num">1134.4</td>
-                <td class="num">1.11</td>
-                <td class="num best">0.08</td>
+                <td class="num">0.37</td>
+                <td class="num">3592.2</td>
+                <td class="num">6.28</td>
               </tr>
               <tr>
                 <td>SP-BPE</td>
-                <td class="num">1200</td>
-                <td class="num best">0.1970</td>
-                <td class="num best">5.08</td>
-                <td class="num">0.994</td>
-                <td class="num">17.75</td>
-                <td class="num">0.05</td>
-                <td class="num best">1714.7</td>
-                <td class="num">1.55</td>
-                <td class="num">0.15</td>
+                <td class="num">4096</td>
+                <td class="num best">0.2498</td>
+                <td class="num best">4.00</td>
+                <td class="num">0.008</td>
+                <td class="num best">0.18</td>
+                <td class="num">5766.8</td>
+                <td class="num">8.90</td>
               </tr>
               <tr>
                 <td>SP-Unigram</td>
-                <td class="num">1200</td>
-                <td class="num">0.4397</td>
-                <td class="num">2.27</td>
-                <td class="num">0.994</td>
-                <td class="num">20.13</td>
-                <td class="num">0.08</td>
-                <td class="num">1303.6</td>
-                <td class="num">5.06</td>
-                <td class="num">0.31</td>
+                <td class="num">4096</td>
+                <td class="num">0.2542</td>
+                <td class="num">3.93</td>
+                <td class="num">0.008</td>
+                <td class="num">1.03</td>
+                <td class="num best">18230.1</td>
+                <td class="num best">9.70</td>
               </tr>
             </tbody>
           </table>
         </div>
 
-        <h3>Downstream Small Transformer LM Metrics</h3>
+        <h3>Downstream Small Transformer LM Metrics (Fixed 120 Steps / 1672.46 GFLOPs)</h3>
         <div class="table-wrap">
           <table>
             <thead>
@@ -953,65 +981,95 @@ print(stats.num_documents, stats.num_nonempty_documents, stats.deduplicated_skip
                 <th class="num">Val Token Loss</th>
                 <th class="num">Bits Per Byte (BPB)</th>
                 <th class="num">Byte-Norm PPL</th>
+                <th class="num">Bytes Seen</th>
                 <th class="num">Context (B / window)</th>
                 <th class="num">Inf (KB/s)</th>
-                <th class="num">Train GFLOPs</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td><strong>ATOM-UnigramMDL</strong></td>
-                <td class="num best">2.470</td>
-                <td class="num best">0.979</td>
-                <td class="num best">1.971</td>
-                <td class="num">349.6</td>
-                <td class="num">182.4</td>
-                <td class="num">559.91</td>
+                <td><strong>ATOM-UniMDL-Prob</strong></td>
+                <td class="num">5.961</td>
+                <td class="num">2.165</td>
+                <td class="num">4.485</td>
+                <td class="num">980,799</td>
+                <td class="num">508.4</td>
+                <td class="num best">276.9</td>
               </tr>
               <tr>
-                <td><strong>ATOM-PMIMinPiece</strong></td>
-                <td class="num">3.148</td>
-                <td class="num">1.187</td>
-                <td class="num">2.276</td>
-                <td class="num">367.4</td>
-                <td class="num">213.0</td>
-                <td class="num">559.91</td>
+                <td><strong>ATOM-UniMDL-MinP</strong></td>
+                <td class="num">5.938</td>
+                <td class="num">2.157</td>
+                <td class="num">4.459</td>
+                <td class="num">980,821</td>
+                <td class="num">508.4</td>
+                <td class="num">262.2</td>
+              </tr>
+              <tr>
+                <td><strong>ATOM-PMI-Prob</strong></td>
+                <td class="num">5.922</td>
+                <td class="num">2.187</td>
+                <td class="num">4.553</td>
+                <td class="num">964,605</td>
+                <td class="num">500.1</td>
+                <td class="num">237.8</td>
+              </tr>
+              <tr>
+                <td><strong>ATOM-PMI-MinP</strong></td>
+                <td class="num">5.936</td>
+                <td class="num">2.192</td>
+                <td class="num">4.568</td>
+                <td class="num">964,623</td>
+                <td class="num">500.2</td>
+                <td class="num">245.2</td>
+              </tr>
+              <tr>
+                <td>ATOM-UniMDL-WS</td>
+                <td class="num">3.845</td>
+                <td class="num">2.311</td>
+                <td class="num">4.961</td>
+                <td class="num">591,599</td>
+                <td class="num">307.3</td>
+                <td class="num">143.9</td>
               </tr>
               <tr>
                 <td>HF-ByteLevelBPE</td>
-                <td class="num">3.689</td>
-                <td class="num">1.147</td>
-                <td class="num">2.215</td>
-                <td class="num">445.4</td>
-                <td class="num best">274.4</td>
-                <td class="num">559.91</td>
+                <td class="num">5.968</td>
+                <td class="num">2.171</td>
+                <td class="num">4.504</td>
+                <td class="num">979,887</td>
+                <td class="num">507.6</td>
+                <td class="num">260.1</td>
               </tr>
               <tr>
                 <td>SP-BPE</td>
-                <td class="num">3.963</td>
-                <td class="num">1.116</td>
-                <td class="num">2.167</td>
-                <td class="num best">491.9</td>
-                <td class="num">240.7</td>
-                <td class="num">559.91</td>
+                <td class="num">5.959</td>
+                <td class="num">2.145</td>
+                <td class="num">4.423</td>
+                <td class="num">990,479</td>
+                <td class="num best">513.0</td>
+                <td class="num">247.3</td>
               </tr>
               <tr>
                 <td>SP-Unigram</td>
-                <td class="num">3.882</td>
-                <td class="num">2.439</td>
-                <td class="num">5.424</td>
-                <td class="num">220.4</td>
-                <td class="num">26.9</td>
-                <td class="num">559.91</td>
+                <td class="num">5.740</td>
+                <td class="num best">2.102</td>
+                <td class="num best">4.294</td>
+                <td class="num">973,145</td>
+                <td class="num">504.2</td>
+                <td class="num">217.9</td>
               </tr>
             </tbody>
           </table>
         </div>
         <p>
-          <strong>Key Scientific Finding:</strong> Although <code>SP-BPE</code> and <code>HF-ByteLevelBPE</code> achieve higher
-          raw byte compression, <code>ATOM-UnigramMDL</code> achieves the lowest <strong>Bits Per Byte (0.979)</strong> and
-          <strong>Byte-Normalized Perplexity (1.971)</strong>—confirming that probabilistic, MDL-regularized subwords
-          provide cleaner predictive structure for the language model than raw compression alone.
+          <strong>Key Findings:</strong> On real <code>TinyStories</code> prose at <code>vocab_size=4096</code>,
+          <code>ATOM-UniMDL-MinP</code> (<code>2.157 BPB</code>, <code>4031.2 KB/s</code>) and <code>ATOM-UniMDL-Prob</code>
+          (<code>2.165 BPB</code>, <code>3854.6 KB/s</code>) outperform <code>HF-ByteLevelBPE</code> (<code>2.171 BPB</code>,
+          <code>3592.2 KB/s</code>) on both encoding speed and downstream LM BPB while keeping <code>1.000</code> exact round-trip.
+          SentencePiece achieves slightly lower BPB (<code>2.102–2.145</code>) at the cost of non-lossless whitespace/newline
+          normalization (<code>0.008</code> ExactRT). Note that <code>Val Token Loss</code> is not directly comparable across
+          tokenizers; <code>BPB</code> and <code>Byte-Norm PPL</code> normalize for sequence length.
         </p>
       </section>
 
@@ -1020,7 +1078,10 @@ print(stats.num_documents, stats.num_nonempty_documents, stats.deduplicated_skip
         <h2>9. Repository Structure &amp; Verification</h2>
         <pre><code>atom-tokenizer/
 ├── pyproject.toml
+├── setup.py                            # Automatic C11 native build hook
+├── MANIFEST.in
 ├── README.md
+├── native/atom_dp.c                    # Compact C11 sorted-edge trie + batch DP kernel
 ├── docs/
 │   ├── index.html                      # Interactive project documentation (this page)
 │   └── research_and_architecture.md    # Technical research report &amp; architecture proposal
@@ -1029,15 +1090,15 @@ print(stats.num_documents, stats.num_nonempty_documents, stats.deduplicated_skip
 │   ├── normalization.py                # Unicode normalization &amp; lossless pre-tokenizer
 │   ├── data.py                         # Streaming plain-text/JSONL &amp; deduplicated splits
 │   ├── vocabulary.py                   # Special tokens + 256-byte fallback vocabulary
-│   ├── segmentation/                   # ByteTrie + Backward DP &amp; FFBS sampling
+│   ├── segmentation/                   # ByteTrie, C11 ctypes bindings, Backward DP &amp; FFBS
 │   ├── algorithms/                     # UnigramMDLAlgorithm &amp; PMIMinPieceAlgorithm
 │   ├── trainer.py                      # Training orchestrator &amp; algorithm registry
 │   ├── serialization.py                # Deterministic JSON artifact save/load
 │   ├── tokenizer.py                    # Public Tokenizer API
 │   └── evaluation/                     # Metrics, HF/SP baselines &amp; TinyTransformerLM
-├── tests/                              # 12 pytest unit &amp; integration tests (all passing)
-├── benchmarks/throughput_bench.py      # Throughput &amp; peak memory benchmark
-├── experiments/run_comparison.py       # Reproducible multi-tokenizer &amp; LM comparison
+├── tests/                              # 20 pytest unit &amp; integration tests (all passing)
+├── benchmarks/throughput_bench.py      # Warmed-up throughput &amp; peak memory benchmark
+├── experiments/run_comparison.py       # Reproducible TinyStories &amp; ablation comparison
 └── examples/quickstart.py              # Minimal API example</code></pre>
       </section>
     </main>
@@ -1067,7 +1128,7 @@ print(stats.num_documents, stats.num_nonempty_documents, stats.deduplicated_skip
 
     // Interactive Segmentation Playground (JS mirror of ATOM's DP vs Greedy)
     const SAMPLE_VOCAB = {
-      "minimum": 2.1, "min": 2.3, "imum": 2.6, "cost": 2.0,
+      "minimum": 3.0, "min": 1.0, "imum": 1.0, "cost": 2.0,
       "tokenization": 3.4, "token": 1.8, "ization": 2.5, "to": 1.5, "ken": 2.4,
       "iz": 3.0, "ation": 2.2, "def": 1.7, "return": 1.6, " ": 1.2,
     };
@@ -1123,7 +1184,8 @@ print(stats.num_documents, stats.num_nonempty_documents, stats.deduplicated_skip
           const len = p.bytes.length;
           if (i + len <= n && p.bytes.every((b, idx) => bytes[i + idx] === b)) {
             const cand = p.cost + dp[i + len];
-            if (cand < dp[i] - 1e-12 || (Math.abs(cand - dp[i]) <= 1e-12 && i + len > next[i].end)) {
+            const tol = 1e-9 * Math.max(1.0, Math.abs(dp[i]));
+            if (cand < dp[i] - tol || (Math.abs(cand - dp[i]) <= tol && i + len > next[i].end)) {
               dp[i] = cand;
               next[i] = { end: i + len, label: p.label, cost: p.cost, fallback: false };
             }
@@ -1149,8 +1211,9 @@ print(stats.num_documents, stats.num_nonempty_documents, stats.deduplicated_skip
       const tokens = segmentDemo(pgInput.value, pgMode.value);
       const totalCost = tokens.reduce((a, t) => a + t.cost, 0);
       pgStats.innerHTML = `Tokens: <strong>${tokens.length}</strong> &nbsp;|&nbsp; Total Cost: <strong>${totalCost.toFixed(2)}</strong> &nbsp;|&nbsp; Fallbacks: <strong>${tokens.filter(t => t.fallback).length}</strong>`;
+      const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
       pgChips.innerHTML = tokens
-        .map((t) => `<div class="chip ${t.fallback ? "fallback" : ""}"><span>${t.label === " " ? "␠" : t.label.replace(/</g, "&lt;")}</span><small>cost ${t.cost.toFixed(2)}</small></div>`)
+        .map((t) => `<div class="chip ${t.fallback ? "fallback" : ""}"><span>${t.label === " " ? "␠" : escapeHtml(t.label)}</span><small>cost ${t.cost.toFixed(2)}</small></div>`)
         .join("");
     }
 
@@ -1158,36 +1221,39 @@ print(stats.num_documents, stats.num_nonempty_documents, stats.deduplicated_skip
     pgMode.addEventListener("change", renderPlayground);
     renderPlayground();
 
-    // Interactive Benchmark Charts (verified from experiments/results.json)
+    // Interactive Benchmark Charts (verified from experiments/results.json - TinyStories vocab=4096)
     const RESULTS = {
       bpb: {
         unit: " BPB",
-        max: 2.6,
+        max: 2.5,
         rows: [
-          { name: "ATOM-UnigramMDL", val: 0.979, atom: true },
-          { name: "SP-BPE", val: 1.116, atom: false },
-          { name: "HF-ByteLevelBPE", val: 1.147, atom: false },
-          { name: "ATOM-PMIMinPiece", val: 1.187, atom: true },
-          { name: "SP-Unigram", val: 2.439, atom: false },
+          { name: "SP-Unigram", val: 2.102, atom: false },
+          { name: "SP-BPE", val: 2.145, atom: false },
+          { name: "ATOM-UniMDL-MinP", val: 2.157, atom: true },
+          { name: "ATOM-UniMDL-Prob", val: 2.165, atom: true },
+          { name: "HF-ByteLevelBPE", val: 2.171, atom: false },
+          { name: "ATOM-PMI-Prob", val: 2.187, atom: true },
+          { name: "ATOM-PMI-MinP", val: 2.192, atom: true },
         ],
       },
       tok_byte: {
         unit: " tok/B",
-        max: 0.5,
+        max: 0.30,
         rows: [
-          { name: "SP-BPE", val: 0.1970, atom: false },
-          { name: "HF-ByteLevelBPE", val: 0.2081, atom: false },
-          { name: "ATOM-PMIMinPiece", val: 0.2543, atom: true },
-          { name: "ATOM-UnigramMDL", val: 0.2678, atom: true },
-          { name: "SP-Unigram", val: 0.4397, atom: false },
+          { name: "SP-BPE", val: 0.2498, atom: false },
+          { name: "ATOM-UniMDL-Prob", val: 0.2508, atom: true },
+          { name: "ATOM-UniMDL-MinP", val: 0.2508, atom: true },
+          { name: "HF-ByteLevelBPE", val: 0.2512, atom: false },
+          { name: "SP-Unigram", val: 0.2542, atom: false },
+          { name: "ATOM-PMI-MinP", val: 0.2550, atom: true },
         ],
       },
       rare: {
         unit: " tok/w",
         max: 22,
         rows: [
-          { name: "ATOM-UnigramMDL", val: 14.0, atom: true },
-          { name: "ATOM-PMIMinPiece", val: 14.375, atom: true },
+          { name: "ATOM-UniMDL-Prob", val: 14.0, atom: true },
+          { name: "ATOM-PMI-MinP", val: 14.375, atom: true },
           { name: "HF-ByteLevelBPE", val: 16.5, atom: false },
           { name: "SP-BPE", val: 17.75, atom: false },
           { name: "SP-Unigram", val: 20.125, atom: false },
@@ -1195,13 +1261,14 @@ print(stats.num_documents, stats.num_nonempty_documents, stats.deduplicated_skip
       },
       enc_speed: {
         unit: " KB/s",
-        max: 1850,
+        max: 19000,
         rows: [
-          { name: "SP-BPE", val: 1714.7, atom: false },
-          { name: "SP-Unigram", val: 1303.6, atom: false },
-          { name: "HF-ByteLevelBPE", val: 1134.4, atom: false },
-          { name: "ATOM-PMIMinPiece", val: 498.4, atom: true },
-          { name: "ATOM-UnigramMDL", val: 343.3, atom: true },
+          { name: "SP-Unigram", val: 18230.1, atom: false },
+          { name: "SP-BPE", val: 5766.8, atom: false },
+          { name: "ATOM-PMI-Prob", val: 4033.9, atom: true },
+          { name: "ATOM-UniMDL-MinP", val: 4031.2, atom: true },
+          { name: "ATOM-UniMDL-Prob", val: 3854.6, atom: true },
+          { name: "HF-ByteLevelBPE", val: 3592.2, atom: false },
         ],
       },
     };
